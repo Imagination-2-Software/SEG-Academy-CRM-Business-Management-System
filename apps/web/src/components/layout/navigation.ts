@@ -12,6 +12,8 @@ import {
   ShieldAlert,
   FileDown,
   RotateCcw,
+  Calendar,
+  Award,
 } from 'lucide-react';
 
 export interface NavigationItem {
@@ -30,6 +32,7 @@ export const NAVIGATION_ITEMS: NavigationItem[] = [
     href: '/dashboard',
     icon: LayoutDashboard,
     section: 'Overview',
+    requiredRoles: ['FOUNDER_SUPER_ADMIN', 'ADMIN'],
   },
   {
     name: 'Student Management',
@@ -51,6 +54,55 @@ export const NAVIGATION_ITEMS: NavigationItem[] = [
     icon: ShieldAlert,
     section: 'Academics',
     requiredPermission: 'students:read',
+  },
+  {
+    name: 'Class Timetable',
+    href: '/academics/timetable',
+    icon: Calendar,
+    section: 'Academics',
+    requiredRoles: ['FOUNDER_SUPER_ADMIN', 'ADMIN', 'TRAINER_FACULTY'],
+  },
+  {
+    name: 'Exams & Scheduling',
+    href: '/academics/exams',
+    icon: Calendar,
+    section: 'Academics',
+    requiredRoles: ['FOUNDER_SUPER_ADMIN', 'ADMIN', 'TRAINER_FACULTY'],
+  },
+  {
+    name: 'Marks & Grading',
+    href: '/academics/grading',
+    icon: Award,
+    section: 'Academics',
+    requiredRoles: ['FOUNDER_SUPER_ADMIN', 'ADMIN', 'TRAINER_FACULTY'],
+  },
+  {
+    name: 'Student Results',
+    href: '/academics/results',
+    icon: Award,
+    section: 'Academics',
+    requiredRoles: ['FOUNDER_SUPER_ADMIN', 'ADMIN', 'TRAINER_FACULTY'],
+  },
+  {
+    name: 'Study Materials',
+    href: '/academics/materials',
+    icon: BookOpen,
+    section: 'Academics',
+    requiredRoles: ['FOUNDER_SUPER_ADMIN', 'ADMIN', 'TRAINER_FACULTY'],
+  },
+  {
+    name: 'LMS Manager',
+    href: '/academics/lms',
+    icon: BookOpen,
+    section: 'Academics',
+    requiredRoles: ['FOUNDER_SUPER_ADMIN', 'ADMIN', 'TRAINER_FACULTY'],
+  },
+  {
+    name: 'Faculty Assignments',
+    href: '/academics/faculty-assignments',
+    icon: UserSquare2,
+    section: 'Academics',
+    requiredRoles: ['FOUNDER_SUPER_ADMIN', 'ADMIN'],
   },
   {
     name: 'Invoices & Payments',
@@ -81,7 +133,7 @@ export const NAVIGATION_ITEMS: NavigationItem[] = [
     href: '/departments',
     icon: Building2,
     section: 'Organization',
-    requiredRoles: ['FOUNDER_SUPER_ADMIN', 'ADMIN'],
+    requiredRoles: ['FOUNDER_SUPER_ADMIN', 'ADMIN', 'HR_MANAGER'],
     requiredPermission: 'users:read',
   },
   {
@@ -89,7 +141,7 @@ export const NAVIGATION_ITEMS: NavigationItem[] = [
     href: '/employees',
     icon: UserSquare2,
     section: 'Organization',
-    requiredRoles: ['FOUNDER_SUPER_ADMIN', 'ADMIN'],
+    requiredRoles: ['FOUNDER_SUPER_ADMIN', 'ADMIN', 'HR_MANAGER'],
     requiredPermission: 'users:read',
   },
   {
