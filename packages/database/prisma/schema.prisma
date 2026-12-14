@@ -1,10 +1,10 @@
 // ==============================================================================
-// PROPOSED PRISMA SCHEMA FOR SEG ACADEMY CRM (PHASE 2C.2 FINAL CORRECTIONS)
-// Project: SEG CRM
+// PRISMA SCHEMA FOR SEG ACADEMY CRM (PHASE 2A: MASTER SCHEMA EXPANSION)
+// Project: SEG CRM Business Management System
 // Database: Supabase PostgreSQL (Mumbai ap-south-1)
-// Status: DRAFT / PROPOSED (DO NOT APPLY DIRECTLY WITHOUT APPROVAL)
-// Note: Employee-only internal CRM. Student Portal authentication is excluded.
-//       Lead Management is strictly excluded.
+// Status: LOCAL VALIDATED DRAFT (DO NOT APPLY MIGRATIONS DIRECTLY WITHOUT APPROVAL)
+// Modules: Core CRM, Academic Management, HR Management, Finance Portal,
+//          Student Portal, Employee Portal, Unified RBAC & Security Audit Ledger.
 // ==============================================================================
 
 generator client {
@@ -26,6 +26,20 @@ enum AccountStatus {
   INACTIVE
   SUSPENDED
   INVITED
+  PENDING_APPROVAL
+  REJECTED
+}
+
+enum EmployeeApprovalStatus {
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+}
+
+enum StudentApprovalStatus {
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
 }
 
 enum EmploymentType {
@@ -150,6 +164,82 @@ enum NotificationChannel {
   SMS
 }
 
+enum DayOfWeek {
+  MONDAY
+  TUESDAY
+  WEDNESDAY
+  THURSDAY
+  FRIDAY
+  SATURDAY
+  SUNDAY
+}
+
+enum SessionType {
+  THEORY
+  PRACTICUM_LAB
+  SEMINAR
+  MENTORING
+}
+
+enum DeliveryMode {
+  ONLINE
+  OFFLINE
+}
+
+enum ExamStatus {
+  SCHEDULED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum GradeStatus {
+  PASSED
+  FAILED
+  ABSENT
+  WITHHELD
+}
+
+enum MaterialCategory {
+  SYLLABUS
+  LECTURE_SLIDES
+  LAB_GUIDE
+  REFERENCE_BOOK
+  HANDOUT
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  LATE
+  HALF_DAY
+  ON_LEAVE
+  EXCUSED
+}
+
+enum LeaveType {
+  CASUAL
+  SICK
+  ACADEMIC
+  MATERNITY
+  PATERNITY
+  UNPAID
+}
+
+enum LeaveStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum PayrollStatus {
+  DRAFT
+  APPROVED
+  DISBURSED
+  CANCELLED
+}
+
 // ------------------------------------------------------------------------------
 // 1. AUTHENTICATION, INTERNAL USERS & UNIFIED RBAC
 // ------------------------------------------------------------------------------
@@ -173,10 +263,19 @@ model User {
   // 1:1 Employee Profile (Internal CRM staff only)
   employee ProfileEmployee?
 
+  // 1:1 Student Profile (Student Portal access)
+  student ProfileStudent?
+
   // Sessions, Security & Audit
-  refreshTokens RefreshToken[]
-  auditLogs     AuditLog[]
-  notifications Notification[]
+  refreshTokens            RefreshToken[]
+  auditLogs                AuditLog[]
+  notifications            Notification[]
+  approvedEmployees        ProfileEmployee[]         @relation("EmployeeApprovalActor")
+  employeeInvitations      EmployeeInvitationToken[] @relation("EmployeeTokenTargetUser")
+  issuedEmployeeInvites    EmployeeInvitationToken[] @relation("EmployeeTokenIssuer")
+  approvedStudents         ProfileStudent[]          @relation("StudentApprovalActor")
+  studentInvitations       StudentInvitationToken[]  @relation("StudentTokenTargetUser")
+  issuedStudentInvites     StudentInvitationToken[]  @relation("StudentTokenIssuer")
 
   @@index([email])
   @@index([roleId])
@@ -277,24 +376,32 @@ model Team {
 }
 
 model ProfileEmployee {
-  id             String         @id @default(uuid())
-  userId         String         @unique
-  employeeCode   String         @unique
-  jobTitle       String
-  employmentType EmploymentType @default(FULL_TIME)
-  departmentId   String?
-  teamId         String?
-  managerId      String?
-  joinDate       DateTime
-  exitDate       DateTime?
-  createdAt      DateTime       @default(now())
-  updatedAt      DateTime       @updatedAt
+  id              String                 @id @default(uuid())
+  userId          String                 @unique
+  employeeCode    String                 @unique
+  jobTitle        String
+  employmentType  EmploymentType         @default(FULL_TIME)
+  departmentId    String?
+  teamId          String?
+  managerId       String?
+  joinDate        DateTime
+  exitDate        DateTime?
+  approvalStatus  EmployeeApprovalStatus @default(PENDING_APPROVAL)
+  approvedById    String?
+  approvedAt      DateTime?
+  rejectionReason String?
+  invitedAt       DateTime?
+  activatedAt     DateTime?
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
 
-  user       User             @relation(fields: [userId], references: [id], onDelete: Restrict)
-  department Department?      @relation(fields: [departmentId], references: [id], onDelete: SetNull)
-  team       Team?            @relation(fields: [teamId], references: [id], onDelete: SetNull)
-  manager    ProfileEmployee? @relation("EmployeeHierarchy", fields: [managerId], references: [id], onDelete: SetNull)
-  directReports ProfileEmployee[] @relation("EmployeeHierarchy")
+  user             User                      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  approvedBy       User?                     @relation("EmployeeApprovalActor", fields: [approvedById], references: [id], onDelete: SetNull)
+  department       Department?               @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  team             Team?                     @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  manager          ProfileEmployee?          @relation("EmployeeHierarchy", fields: [managerId], references: [id], onDelete: SetNull)
+  directReports    ProfileEmployee[]         @relation("EmployeeHierarchy")
+  invitationTokens EmployeeInvitationToken[]
 
   // Intern Extension
   internProfile   InternDetails?
@@ -312,10 +419,54 @@ model ProfileEmployee {
   createdAssignments  Assignment[]         @relation("AssignmentCreator")
   reviewedSubmissions SubmissionReview[]   @relation("SubmissionReviewer")
 
+  // Academic & Scheduling operations
+  schedulesTaught            ClassSchedule[]      @relation("ClassScheduleInstructor")
+  invigilatedExams           Exam[]               @relation("ExamInvigilator")
+  evaluatedExamResults       ExamResult[]         @relation("ExamEvaluator")
+  uploadedMaterials          StudyMaterial[]      @relation("StudyMaterialUploader")
+  recordedStudentAttendances StudentAttendance[]  @relation("AttendanceRecorder")
+
+  // Attendance, Leaves & Payroll
+  attendances          EmployeeAttendance[]
+  leaveBalances        LeaveBalance[]
+  leaves               LeaveRequest[]         @relation("EmployeeLeaves")
+  approvedLeaves       LeaveRequest[]         @relation("LeaveApprovals")
+  salaryStructures     SalaryStructure[]
+  payrollDisbursements PayrollDisbursement[]  @relation("DisbursedToEmployee")
+  disbursedPayrolls    PayrollDisbursement[]  @relation("DisbursedByEmployee")
+  documents            EmployeeDocument[]     @relation("EmployeeOwnDocuments")
+  verifiedEmployeeDocs EmployeeDocument[]     @relation("VerifiedEmployeeDocs")
+
+  // Performance reviews
+  performanceReviews PerformanceReview[] @relation("EmployeeReviews")
+  conductedReviews   PerformanceReview[] @relation("ManagerReviews")
+
   @@index([departmentId])
   @@index([teamId])
   @@index([managerId])
+  @@index([approvalStatus])
+  @@index([approvedById])
   @@map("employees")
+}
+
+model EmployeeInvitationToken {
+  id          String    @id @default(uuid())
+  employeeId  String
+  userId      String
+  tokenHash   String    @unique
+  createdById String?
+  expiresAt   DateTime
+  usedAt      DateTime?
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  employee  ProfileEmployee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  user      User            @relation("EmployeeTokenTargetUser", fields: [userId], references: [id], onDelete: Cascade)
+  createdBy User?           @relation("EmployeeTokenIssuer", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([employeeId, expiresAt])
+  @@index([userId])
+  @@map("employee_invitation_tokens")
 }
 
 model InternDetails {
@@ -337,11 +488,12 @@ model InternDetails {
 }
 
 // ------------------------------------------------------------------------------
-// 3. STUDENTS & STUDENT DOCUMENTS (BUSINESS RECORDS ONLY, NO USER AUTH)
+// 3. STUDENTS & STUDENT DOCUMENTS
 // ------------------------------------------------------------------------------
 
 model ProfileStudent {
   id               String    @id @default(uuid())
+  userId           String?   @unique
   studentCode      String    @unique
   fullName         String
   email            String    @unique
@@ -359,20 +511,53 @@ model ProfileStudent {
   guardianName     String?
   guardianPhone    String?
   guardianEmail    String?
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
+  approvalStatus   StudentApprovalStatus @default(PENDING_APPROVAL)
+  approvedById     String?
+  approvedAt       DateTime?
+  rejectionReason  String?
+  invitedAt        DateTime?
+  activatedAt      DateTime?
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
 
-  documents   StudentDocument[]
-  enrolments  Enrolment[]
-  invoices    Invoice[]
-  payments    Payment[]
-  creditNotes CreditNote[]
-  debitNotes  DebitNote[]
-  submissions Submission[]
+  user             User?                    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  approvedBy       User?                    @relation("StudentApprovalActor", fields: [approvedById], references: [id], onDelete: SetNull)
+  invitationTokens StudentInvitationToken[]
+  documents        StudentDocument[]
+  enrolments       Enrolment[]
+  invoices         Invoice[]
+  payments         Payment[]
+  creditNotes      CreditNote[]
+  debitNotes       DebitNote[]
+  submissions      Submission[]
+  examResults      ExamResult[]
+  attendances      StudentAttendance[]
 
   @@index([email])
   @@index([studentCode])
+  @@index([approvalStatus])
+  @@index([approvedById])
   @@map("students")
+}
+
+model StudentInvitationToken {
+  id          String         @id @default(uuid())
+  studentId   String
+  userId      String
+  tokenHash   String         @unique
+  createdById String?
+  expiresAt   DateTime
+  usedAt      DateTime?
+  revokedAt   DateTime?
+  createdAt   DateTime       @default(now())
+
+  student   ProfileStudent @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  user      User           @relation("StudentTokenTargetUser", fields: [userId], references: [id], onDelete: Cascade)
+  createdBy User?          @relation("StudentTokenIssuer", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([studentId, expiresAt])
+  @@index([userId])
+  @@map("student_invitation_tokens")
 }
 
 model StudentDocument {
@@ -415,8 +600,11 @@ model Course {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
-  batches      Batch[]
-  invoiceItems InvoiceItem[]
+  batches        Batch[]
+  invoiceItems   InvoiceItem[]
+  schedules      ClassSchedule[]
+  exams          Exam[]
+  studyMaterials StudyMaterial[]
 
   @@index([code])
   @@index([isActive])
@@ -439,8 +627,12 @@ model Batch {
   course     Course           @relation(fields: [courseId], references: [id], onDelete: Restrict)
   instructor ProfileEmployee? @relation("BatchInstructor", fields: [instructorId], references: [id], onDelete: SetNull)
 
-  enrolments  Enrolment[]
-  assignments Assignment[]
+  enrolments         Enrolment[]
+  assignments        Assignment[]
+  schedules          ClassSchedule[]
+  exams              Exam[]
+  studyMaterials     StudyMaterial[]
+  studentAttendances StudentAttendance[]
 
   @@index([courseId])
   @@index([instructorId])
@@ -463,7 +655,8 @@ model Enrolment {
   student ProfileStudent @relation(fields: [studentId], references: [id], onDelete: Restrict)
   batch   Batch          @relation(fields: [batchId], references: [id], onDelete: Restrict)
 
-  invoices Invoice[]
+  invoices    Invoice[]
+  examResults ExamResult[]
 
   @@unique([studentId, batchId])
   @@index([studentId])
@@ -782,4 +975,542 @@ model AuditLog {
   @@index([resource, resourceId])
   @@index([createdAt])
   @@map("audit_logs")
+}
+
+// ------------------------------------------------------------------------------
+// 9. ACADEMIC TIMETABLE, EXAMINATIONS, RESULTS & STUDY MATERIALS
+// ------------------------------------------------------------------------------
+
+model ClassSchedule {
+  id           String      @id @default(uuid())
+  batchId      String
+  courseId     String
+  instructorId String?
+  dayOfWeek    DayOfWeek
+  startTime    String      // Format: "HH:mm" (e.g. "09:30")
+  endTime      String      // Format: "HH:mm" (e.g. "12:30")
+  roomNumber   String      // e.g. "Lecture Hall A-2"
+  building     String?
+  sessionType  SessionType  @default(THEORY)
+  deliveryMode DeliveryMode @default(OFFLINE)
+  meetingUrl   String?
+  isActive     Boolean      @default(true)
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  batch      Batch            @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  course     Course           @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  instructor ProfileEmployee? @relation("ClassScheduleInstructor", fields: [instructorId], references: [id], onDelete: SetNull)
+
+  @@unique([batchId, dayOfWeek, startTime])
+  @@index([instructorId, dayOfWeek])
+  @@index([courseId])
+  @@map("class_schedules")
+}
+
+model Exam {
+  id              String     @id @default(uuid())
+  title           String     // e.g. "Mid-Term Comprehensive Assessment"
+  examCode        String     @unique
+  courseId        String
+  batchId         String
+  examDate        DateTime
+  startTime       String     // Format: "HH:mm" (e.g. "10:00")
+  durationMinutes Int        @default(120)
+  maxMarks        Int        @default(100)
+  passingMarks    Int        @default(40)
+  roomNumber      String
+  invigilatorId   String?
+  status          ExamStatus @default(SCHEDULED)
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  course      Course           @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  batch       Batch            @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  invigilator ProfileEmployee? @relation("ExamInvigilator", fields: [invigilatorId], references: [id], onDelete: SetNull)
+  results     ExamResult[]
+
+  @@index([batchId, examDate])
+  @@index([courseId])
+  @@index([invigilatorId])
+  @@map("exams")
+}
+
+model ExamResult {
+  id            String      @id @default(uuid())
+  examId        String
+  studentId     String
+  enrolmentId   String
+  marksObtained Decimal     @db.Decimal(5, 2)
+  percentage    Decimal     @db.Decimal(5, 2)
+  letterGrade   String      // "A+", "A", "B+", etc.
+  status        GradeStatus @default(PASSED)
+  remarks       String?
+  evaluatedById String?
+  evaluatedAt   DateTime    @default(now())
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  exam        Exam             @relation(fields: [examId], references: [id], onDelete: Cascade)
+  student     ProfileStudent   @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  enrolment   Enrolment        @relation(fields: [enrolmentId], references: [id], onDelete: Cascade)
+  evaluator   ProfileEmployee? @relation("ExamEvaluator", fields: [evaluatedById], references: [id], onDelete: SetNull)
+
+  @@unique([examId, studentId])
+  @@index([studentId])
+  @@index([enrolmentId])
+  @@index([evaluatedById])
+  @@map("exam_results")
+}
+
+model StudyMaterial {
+  id            String           @id @default(uuid())
+  title         String
+  description   String?
+  courseId      String
+  batchId       String?
+  category      MaterialCategory @default(LECTURE_SLIDES)
+  fileFormat    String           // "PDF", "DOCX", "ZIP", "CODE"
+  fileSize      String           // "4.2 MB"
+  storageKey    String           @unique
+  storageBucket String           @default("seg-crm-documents")
+  uploadedById  String?
+  isPublished   Boolean          @default(true)
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  course   Course           @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  batch    Batch?           @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  uploader ProfileEmployee? @relation("StudyMaterialUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  @@index([courseId, category])
+  @@index([batchId])
+  @@index([uploadedById])
+  @@map("study_materials")
+}
+
+// ------------------------------------------------------------------------------
+// 10. STUDENT & EMPLOYEE ATTENDANCE
+// ------------------------------------------------------------------------------
+
+model StudentAttendance {
+  id           String           @id @default(uuid())
+  studentId    String
+  batchId      String
+  date         DateTime         @db.Date
+  status       AttendanceStatus @default(PRESENT)
+  remarks      String?
+  recordedById String?
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  student  ProfileStudent   @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  batch    Batch            @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  recorder ProfileEmployee? @relation("AttendanceRecorder", fields: [recordedById], references: [id], onDelete: SetNull)
+
+  @@unique([studentId, batchId, date])
+  @@index([batchId, date])
+  @@index([studentId])
+  @@index([recordedById])
+  @@map("student_attendances")
+}
+
+model EmployeeAttendance {
+  id           String           @id @default(uuid())
+  employeeId   String
+  date         DateTime         @db.Date
+  checkInTime  DateTime?
+  checkOutTime DateTime?
+  status       AttendanceStatus @default(PRESENT)
+  workLocation String           @default("OFFICE") // OFFICE, REMOTE, FIELD
+  ipAddress    String?
+  notes        String?
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  employee ProfileEmployee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, date])
+  @@index([date, status])
+  @@map("employee_attendances")
+}
+
+// ------------------------------------------------------------------------------
+// 11. HR LEAVES, PAYROLL & STAFF APPRAISALS
+// ------------------------------------------------------------------------------
+
+model LeaveBalance {
+  id             String    @id @default(uuid())
+  employeeId     String
+  year           Int
+  leaveType      LeaveType
+  totalAllocated Decimal   @db.Decimal(4, 1) // e.g. 12.0
+  usedDays       Decimal   @default(0.0) @db.Decimal(4, 1)
+  pendingDays    Decimal   @default(0.0) @db.Decimal(4, 1)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  employee ProfileEmployee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, year, leaveType])
+  @@map("leave_balances")
+}
+
+model LeaveRequest {
+  id              String      @id @default(uuid())
+  employeeId      String
+  leaveType       LeaveType
+  startDate       DateTime    @db.Date
+  endDate         DateTime    @db.Date
+  durationDays    Decimal     @db.Decimal(4, 1)
+  reason          String
+  status          LeaveStatus @default(PENDING)
+  actionedById    String?
+  rejectionReason String?
+  actionedAt      DateTime?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  employee   ProfileEmployee  @relation("EmployeeLeaves", fields: [employeeId], references: [id], onDelete: Cascade)
+  actionedBy ProfileEmployee? @relation("LeaveApprovals", fields: [actionedById], references: [id], onDelete: SetNull)
+
+  @@index([employeeId, status])
+  @@index([actionedById])
+  @@map("leave_requests")
+}
+
+model SalaryStructure {
+  id               String   @id @default(uuid())
+  employeeId       String
+  baseSalary       Decimal  @db.Decimal(12, 2)
+  hra              Decimal  @default(0.00) @db.Decimal(12, 2)
+  travelAllowance  Decimal  @default(0.00) @db.Decimal(12, 2)
+  specialAllowance Decimal  @default(0.00) @db.Decimal(12, 2)
+  grossSalary      Decimal  @db.Decimal(12, 2)
+  epfDeduction     Decimal  @default(0.00) @db.Decimal(12, 2)
+  professionalTax  Decimal  @default(0.00) @db.Decimal(12, 2)
+  tdsDeduction     Decimal  @default(0.00) @db.Decimal(12, 2)
+  netSalary        Decimal  @db.Decimal(12, 2)
+  currency         String   @default("INR")
+  effectiveFrom    DateTime @db.Date
+  isActive         Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  employee ProfileEmployee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([employeeId, isActive])
+  @@map("salary_structures")
+}
+
+model PayrollDisbursement {
+  id                 String        @id @default(uuid())
+  disbursementNumber String        @unique
+  employeeId         String
+  month              Int           // 1 - 12
+  year               Int           // e.g. 2026
+  grossAmount        Decimal       @db.Decimal(12, 2)
+  totalDeductions    Decimal       @db.Decimal(12, 2)
+  netAmount          Decimal       @db.Decimal(12, 2)
+  paymentDate        DateTime?
+  paymentMethod      PaymentMethod @default(BANK_TRANSFER)
+  transactionRef     String?
+  status             PayrollStatus @default(DRAFT)
+  disbursedById      String?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  employee    ProfileEmployee  @relation("DisbursedToEmployee", fields: [employeeId], references: [id], onDelete: Restrict)
+  disbursedBy ProfileEmployee? @relation("DisbursedByEmployee", fields: [disbursedById], references: [id], onDelete: SetNull)
+
+  @@unique([employeeId, month, year])
+  @@index([disbursedById])
+  @@map("payroll_disbursements")
+}
+
+model EmployeeDocument {
+  id                 String                     @id @default(uuid())
+  employeeId         String
+  documentType       DocumentType               @default(OTHER)
+  title              String
+  storageKey         String                     @unique
+  fileSizeBytes      Int
+  mimeType           String
+  verificationStatus DocumentVerificationStatus @default(PENDING)
+  verifiedById       String?
+  verifiedAt         DateTime?
+  rejectionReason    String?
+  createdAt          DateTime                   @default(now())
+  updatedAt          DateTime                   @updatedAt
+
+  employee   ProfileEmployee  @relation("EmployeeOwnDocuments", fields: [employeeId], references: [id], onDelete: Cascade)
+  verifiedBy ProfileEmployee? @relation("VerifiedEmployeeDocs", fields: [verifiedById], references: [id], onDelete: SetNull)
+
+  @@index([employeeId, verificationStatus])
+  @@index([verifiedById])
+  @@map("employee_documents")
+}
+
+model PerformanceReview {
+  id                 String   @id @default(uuid())
+  employeeId         String
+  reviewerId         String
+  cycleYear          Int
+  cycleQuarter       String   // "Q1", "Q2", "Q3", "Q4"
+  kpiScore           Decimal  @db.Decimal(5, 2)
+  deliverablesScore  Decimal  @db.Decimal(5, 2)
+  collaborationScore Decimal  @db.Decimal(5, 2)
+  overallRating      String   // "OUTSTANDING", "MEETS_EXPECTATIONS", etc.
+  strengths          String?
+  growthAreas        String?
+  goals              String?
+  status             String   @default("SUBMITTED")
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  employee ProfileEmployee @relation("EmployeeReviews", fields: [employeeId], references: [id], onDelete: Cascade)
+  reviewer ProfileEmployee @relation("ManagerReviews", fields: [reviewerId], references: [id], onDelete: Restrict)
+
+  @@unique([employeeId, cycleYear, cycleQuarter])
+  @@index([reviewerId])
+  @@map("performance_reviews")
+}
+
+model LectureRecord {
+  id              String   @id @default(uuid())
+  batchId         String   @map("batch_id")
+  instructorId    String?  @map("instructor_id")
+  date            DateTime
+  topic           String
+  description     String?
+  moduleName      String?  @map("module_name")
+  durationMinutes Int      @default(60) @map("duration_minutes")
+  remarks         String?
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@index([batchId, date], map: "lecture_records_batch_id_date_idx")
+  @@map("lecture_records")
+}
+
+model BatchCoursePlanDay {
+  id          String    @id @default(uuid())
+  batchId     String    @map("batch_id")
+  dayNumber   Int       @map("day_number")
+  topic       String
+  moduleName  String?   @map("module_name")
+  description String?
+  isCompleted Boolean   @default(false) @map("is_completed")
+  completedAt DateTime? @map("completed_at")
+  pptStorageKey String? @map("ppt_storage_key")
+  pptFileName String?   @map("ppt_file_name")
+  pptMimeType String?   @map("ppt_mime_type")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  @@unique([batchId, dayNumber], map: "batch_course_plan_days_batch_id_day_number_key")
+  @@index([batchId], map: "batch_course_plan_days_batch_id_idx")
+  @@map("batch_course_plan_days")
+}
+
+model CoursePlanPptAttachment {
+  id            String   @id @default(uuid())
+  dayId         String   @map("day_id")
+  batchId       String   @map("batch_id")
+  storageKey    String   @map("storage_key")
+  fileName      String   @map("file_name")
+  mimeType      String   @map("mime_type")
+  fileSizeBytes Int      @map("file_size_bytes")
+  uploadedById  String   @map("uploaded_by_id")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@index([dayId], map: "course_plan_ppt_attachments_day_id_idx")
+  @@index([batchId], map: "course_plan_ppt_attachments_batch_id_idx")
+  @@map("course_plan_ppt_attachments")
+}
+
+model ExamSession {
+  id              String   @id @default(uuid())
+  title           String
+  description     String?
+  examType        String   @default("MID_TERM") @map("exam_type")
+  courseId        String   @map("course_id")
+  batchId         String   @map("batch_id")
+  examDate        DateTime @map("exam_date") @db.Date
+  startTime       String   @map("start_time")
+  durationMinutes Int      @default(120) @map("duration_minutes")
+  venue           String
+  maxMarks        Int      @default(100) @map("max_marks")
+  passingMarks    Int      @default(40) @map("passing_marks")
+  status          String   @default("SCHEDULED")
+  createdById     String?  @map("created_by_id")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@index([batchId, examDate], map: "exam_sessions_batch_id_exam_date_idx")
+  @@index([courseId], map: "exam_sessions_course_id_idx")
+  @@map("exam_sessions")
+}
+
+// ---------------------------------------------------------------------------
+// BATCH-WISE LEARNING MANAGEMENT SYSTEM (LMS)
+// ---------------------------------------------------------------------------
+
+model LmsModule {
+  id          String   @id @default(uuid())
+  courseId    String   @map("course_id")
+  batchId     String   @map("batch_id")
+  title       String
+  description String?
+  orderIndex  Int      @map("order_index")
+  createdById String?  @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at")
+
+  chapters        LmsChapter[]
+  test            LmsModuleTest?
+  studentProgress LmsStudentModuleProgress[]
+
+  @@unique([batchId, orderIndex], map: "lms_modules_batch_id_order_index_key")
+  @@index([batchId], map: "lms_modules_batch_id_idx")
+  @@index([courseId], map: "lms_modules_course_id_idx")
+  @@map("lms_modules")
+}
+
+model LmsChapter {
+  id          String   @id @default(uuid())
+  moduleId    String   @map("module_id")
+  title       String
+  description String?
+  orderIndex  Int      @map("order_index")
+  createdById String?  @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at")
+
+  module          LmsModule                   @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  materials       LmsMaterial[]
+  studentProgress LmsStudentChapterProgress[]
+
+  @@unique([moduleId, orderIndex], map: "lms_chapters_module_id_order_index_key")
+  @@index([moduleId], map: "lms_chapters_module_id_idx")
+  @@map("lms_chapters")
+}
+
+model LmsMaterial {
+  id              String   @id @default(uuid())
+  chapterId       String   @map("chapter_id")
+  type            String   // "VIDEO" | "PDF"
+  title           String
+  description     String?
+  storageKey      String   @map("storage_key")
+  fileName        String   @map("file_name")
+  mimeType        String   @map("mime_type")
+  fileSizeBytes   Int      @map("file_size_bytes")
+  durationSeconds Int?     @map("duration_seconds")
+  orderIndex      Int      @default(1) @map("order_index")
+  uploadedById    String?  @map("uploaded_by_id")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at")
+
+  chapter         LmsChapter                   @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+  studentProgress LmsStudentMaterialProgress[]
+
+  @@index([chapterId], map: "lms_materials_chapter_id_idx")
+  @@map("lms_materials")
+}
+
+model LmsModuleTest {
+  id          String   @id @default(uuid())
+  moduleId    String   @unique @map("module_id")
+  title       String
+  isPublished Boolean  @default(false) @map("is_published")
+  createdById String?  @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at")
+
+  module    LmsModule               @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  questions LmsTestQuestion[]
+  attempts  LmsStudentTestAttempt[]
+
+  @@map("lms_module_tests")
+}
+
+model LmsTestQuestion {
+  id                 String   @id @default(uuid())
+  testId             String   @map("test_id")
+  orderIndex         Int      @map("order_index")
+  questionText       String   @map("question_text")
+  options            Json     // string[]
+  correctOptionIndex Int      @map("correct_option_index")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @default(now()) @updatedAt @map("updated_at")
+
+  test LmsModuleTest @relation(fields: [testId], references: [id], onDelete: Cascade)
+
+  @@unique([testId, orderIndex], map: "lms_test_questions_test_id_order_index_key")
+  @@index([testId], map: "lms_test_questions_test_id_idx")
+  @@map("lms_test_questions")
+}
+
+model LmsStudentMaterialProgress {
+  id          String   @id @default(uuid())
+  studentId   String   @map("student_id")
+  batchId     String   @map("batch_id")
+  materialId  String   @map("material_id")
+  completedAt DateTime @default(now()) @map("completed_at")
+
+  material LmsMaterial @relation(fields: [materialId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, batchId, materialId], map: "lms_student_material_progress_unique")
+  @@index([studentId, batchId], map: "lms_student_material_progress_student_batch_idx")
+  @@map("lms_student_material_progress")
+}
+
+model LmsStudentChapterProgress {
+  id          String   @id @default(uuid())
+  studentId   String   @map("student_id")
+  batchId     String   @map("batch_id")
+  chapterId   String   @map("chapter_id")
+  completedAt DateTime @default(now()) @map("completed_at")
+
+  chapter LmsChapter @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, batchId, chapterId], map: "lms_student_chapter_progress_unique")
+  @@index([studentId, batchId], map: "lms_student_chapter_progress_student_batch_idx")
+  @@map("lms_student_chapter_progress")
+}
+
+model LmsStudentModuleProgress {
+  id          String    @id @default(uuid())
+  studentId   String    @map("student_id")
+  batchId     String    @map("batch_id")
+  moduleId    String    @map("module_id")
+  isUnlocked  Boolean   @default(false) @map("is_unlocked")
+  isCompleted Boolean   @default(false) @map("is_completed")
+  unlockedAt  DateTime? @map("unlocked_at")
+  completedAt DateTime? @map("completed_at")
+
+  module LmsModule @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, batchId, moduleId], map: "lms_student_module_progress_unique")
+  @@index([studentId, batchId], map: "lms_student_module_progress_student_batch_idx")
+  @@map("lms_student_module_progress")
+}
+
+model LmsStudentTestAttempt {
+  id             String   @id @default(uuid())
+  studentId      String   @map("student_id")
+  batchId        String   @map("batch_id")
+  testId         String   @map("test_id")
+  score          Int
+  totalQuestions Int      @map("total_questions")
+  passed         Boolean
+  answers        Json     // number[]
+  results        Json     // { questionId: string, selectedIndex: number, isCorrect: boolean }[]
+  submittedAt    DateTime @default(now()) @map("submitted_at")
+
+  test LmsModuleTest @relation(fields: [testId], references: [id], onDelete: Cascade)
+
+  @@index([studentId, batchId, testId], map: "lms_student_test_attempts_student_batch_test_idx")
+  @@map("lms_student_test_attempts")
 }
