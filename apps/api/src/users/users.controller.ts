@@ -21,10 +21,11 @@ import {
   ReplaceUserRolesDto,
   QueryUsersDto,
 } from './dto/users.dto';
-import { Permissions, CurrentUser, AuthenticatedUser } from '../auth';
+import { Roles, Permissions, CurrentUser, AuthenticatedUser } from '../auth';
 
 @ApiTags('User Management')
 @ApiBearerAuth('bearer-jwt')
+@Roles('FOUNDER_SUPER_ADMIN', 'ADMIN')
 @Controller('users')
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}

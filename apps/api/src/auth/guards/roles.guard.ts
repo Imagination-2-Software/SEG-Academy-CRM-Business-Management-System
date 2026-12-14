@@ -46,19 +46,27 @@ export class RolesGuard implements CanActivate {
       throw new ForbiddenException('Access denied. Insufficient permissions.');
     }
 
+    const normalizedUserRoles = user.roles.map((r) =>
+      r.trim().toUpperCase().replace(/\s+/g, '_'),
+    );
+
     // FOUNDER_SUPER_ADMIN possesses universal superuser access across all endpoints
-    if (user.roles.includes('FOUNDER_SUPER_ADMIN')) {
+    if (normalizedUserRoles.includes('FOUNDER_SUPER_ADMIN')) {
       return true;
     }
 
     // Explicit backward-compatible legacy role mappings without modifying production records:
-    // Legacy roles mapping to unified EMPLOYEE category
-    const legacyEmployeeRoles = ['EMPLOYEE_INTERN', 'TRAINER_FACULTY', 'TEAM_LEADER'];
+    // Legacy roles mapping to unified EMPLOYEE category (TRAINER_FACULTY is isolated to Faculty Portal)
+    const legacyEmployeeRoles = ['EMPLOYEE_INTERN', 'TEAM_LEADER'];
 
     // Expand user roles with evaluated categories
     const effectiveUserRoles = new Set<string>(user.roles);
     if (user.roles.some((r) => legacyEmployeeRoles.includes(r))) {
       effectiveUserRoles.add('EMPLOYEE');
+    }
+    // Legacy ADMIN possesses operational management over HR module
+    if (user.roles.includes('ADMIN')) {
+      effectiveUserRoles.add('HR_MANAGER');
     }
 
     // 4. Verify whether user possesses at least one of the required roles
