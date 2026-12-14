@@ -99,6 +99,10 @@ describe('AcademicService Unit Tests', () => {
           ...args.data,
         }),
       },
+      $transaction: async (cb: any) => cb(mockPrisma),
+      batchCoursePlanDay: {
+        createMany: async () => ({ count: 0 }),
+      },
       profileStudent: {
         findUnique: async (args: any) => {
           if (args.where.id === 'stu-uuid-1' || args.where.id === 'stu-uuid-2') {

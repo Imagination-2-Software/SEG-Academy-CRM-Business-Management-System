@@ -3,6 +3,7 @@ import {
   Get,
   Post,
   Patch,
+  Delete,
   Param,
   Body,
   Query,
@@ -24,6 +25,10 @@ import {
   UpdateEnrolmentStatusDto,
   QueryEnrolmentsDto,
 } from './dto/academic.dto';
+import {
+  CreateExamSessionDto,
+  UpdateExamSessionDto,
+} from './dto/exam-session.dto';
 import { Permissions, CurrentUser, AuthenticatedUser } from '../auth';
 
 @ApiTags('Academic Operations (Courses, Batches, Enrolments)')
@@ -118,6 +123,14 @@ export class AcademicController {
     return this.academicService.listBatches(query);
   }
 
+  @Permissions('batches:create')
+  @Get('batches/instructors')
+  @ApiOperation({ summary: 'List active eligible instructors for batch assignment' })
+  @ApiResponse({ status: 200, description: 'List of active instructors (minimal fields)' })
+  async listEligibleInstructors() {
+    return this.academicService.listEligibleInstructors();
+  }
+
   @Permissions('batches:read')
   @Get('batches/:id')
   @ApiOperation({ summary: 'Get batch details and enrolled students list' })
@@ -199,5 +212,51 @@ export class AcademicController {
       userAgent: req.headers['user-agent'] as string | undefined,
     };
     return this.academicService.updateEnrolmentStatus(id, dto, actor, clientMeta);
+  }
+
+  // ---------------------------------------------------------------------------
+  // EXAM SESSIONS
+  // ---------------------------------------------------------------------------
+
+  @Permissions('courses:read')
+  @Get('exams')
+  @ApiOperation({ summary: 'List scheduled exam sessions' })
+  async listExamSessions(@Query('batchId') batchId?: string) {
+    return this.academicService.listExamSessions(batchId);
+  }
+
+  @Permissions('courses:read')
+  @Get('exams/:id')
+  @ApiOperation({ summary: 'Get exam session by ID' })
+  async getExamSessionById(@Param('id') id: string) {
+    return this.academicService.getExamSessionById(id);
+  }
+
+  @Permissions('courses:create')
+  @Post('exams')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Schedule a new exam session' })
+  async createExamSession(
+    @Body() dto: CreateExamSessionDto,
+    @CurrentUser() actor: AuthenticatedUser,
+  ) {
+    return this.academicService.createExamSession(dto, actor);
+  }
+
+  @Permissions('courses:update')
+  @Patch('exams/:id')
+  @ApiOperation({ summary: 'Update an exam session' })
+  async updateExamSession(
+    @Param('id') id: string,
+    @Body() dto: UpdateExamSessionDto,
+  ) {
+    return this.academicService.updateExamSession(id, dto);
+  }
+
+  @Permissions('courses:delete')
+  @Delete('exams/:id')
+  @ApiOperation({ summary: 'Delete an exam session' })
+  async deleteExamSession(@Param('id') id: string) {
+    return this.academicService.deleteExamSession(id);
   }
 }

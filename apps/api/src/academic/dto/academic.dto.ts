@@ -11,6 +11,8 @@ import {
   IsBoolean,
   IsDateString,
   IsEnum,
+  IsArray,
+  ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -137,6 +139,32 @@ export class QueryCoursesDto {
 // BATCH DTOS
 // -----------------------------------------------------------------------------
 
+export class CoursePlanDayDto {
+  @ApiProperty({ example: 1, description: 'Day number in the course plan' })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  dayNumber!: number;
+
+  @ApiProperty({ example: 'HTML Introduction', description: 'Topic taught on this day' })
+  @IsString()
+  @IsNotEmpty({ message: 'Topic is required for every planned day.' })
+  @MaxLength(200)
+  topic!: string;
+
+  @ApiPropertyOptional({ example: 'Module 1: Web Basics' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(150)
+  moduleName?: string;
+
+  @ApiPropertyOptional({ example: 'Understand semantic tags and document structure' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  description?: string;
+}
+
 export class CreateBatchDto {
   @ApiProperty({ example: 'course-uuid-1', description: 'ID of the course' })
   @IsString()
@@ -181,6 +209,13 @@ export class CreateBatchDto {
   @IsOptional()
   @IsString()
   instructorId?: string;
+
+  @ApiPropertyOptional({ type: [CoursePlanDayDto], description: 'Optional day-wise course plan' })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => CoursePlanDayDto)
+  coursePlanDays?: CoursePlanDayDto[];
 }
 
 export class UpdateBatchDto {

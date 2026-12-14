@@ -18,6 +18,10 @@ import {
   UpdateEnrolmentStatusDto,
   QueryEnrolmentsDto,
 } from './dto/academic.dto';
+import {
+  CreateExamSessionDto,
+  UpdateExamSessionDto,
+} from './dto/exam-session.dto';
 import { AuthenticatedUser } from '../auth';
 import { Prisma } from '@seg/database';
 
@@ -209,20 +213,51 @@ export class AcademicService {
       throw new BadRequestException('Batch end date must be after the start date.');
     }
 
-    const batch = await this.prisma.batch.create({
-      data: {
-        courseId: dto.courseId,
-        batchCode: normalizedCode,
-        name: dto.name.trim(),
-        startDate: start,
-        endDate: end,
-        capacity: dto.capacity,
-        status: dto.status || 'UPCOMING',
-        instructorId: dto.instructorId || null,
-      },
-      include: {
-        course: { select: { code: true, title: true } },
-      },
+    // Validate day-wise course plan if provided
+    const planDays = dto.coursePlanDays || [];
+    if (planDays.length > 0) {
+      const seenDays = new Set<number>();
+      for (const day of planDays) {
+        if (!day.topic || !day.topic.trim()) {
+          throw new BadRequestException(`Day ${day.dayNumber} must have a non-empty topic.`);
+        }
+        if (seenDays.has(day.dayNumber)) {
+          throw new BadRequestException(`Duplicate day number ${day.dayNumber} in course plan.`);
+        }
+        seenDays.add(day.dayNumber);
+      }
+    }
+
+    const batch = await this.prisma.$transaction(async (tx: any) => {
+      const created = await tx.batch.create({
+        data: {
+          courseId: dto.courseId,
+          batchCode: normalizedCode,
+          name: dto.name.trim(),
+          startDate: start,
+          endDate: end,
+          capacity: dto.capacity,
+          status: dto.status || 'UPCOMING',
+          instructorId: dto.instructorId || null,
+        },
+        include: {
+          course: { select: { code: true, title: true } },
+        },
+      });
+
+      if (planDays.length > 0) {
+        await tx.batchCoursePlanDay.createMany({
+          data: planDays.map((d) => ({
+            batchId: created.id,
+            dayNumber: d.dayNumber,
+            topic: d.topic.trim(),
+            moduleName: d.moduleName?.trim() || null,
+            description: d.description?.trim() || null,
+          })),
+        });
+      }
+
+      return created;
     });
 
     await this.auditService.log({
@@ -236,6 +271,35 @@ export class AcademicService {
     });
 
     return batch;
+  }
+
+  async listEligibleInstructors() {
+    const employees = await this.prisma.profileEmployee.findMany({
+      where: {
+        approvalStatus: 'APPROVED',
+        user: { status: 'ACTIVE' },
+      },
+      select: {
+        id: true,
+        employeeCode: true,
+        jobTitle: true,
+        user: {
+          select: {
+            fullName: true,
+          },
+        },
+      },
+      orderBy: {
+        user: { fullName: 'asc' },
+      },
+    });
+
+    return employees.map((emp) => ({
+      id: emp.id,
+      employeeCode: emp.employeeCode,
+      fullName: emp.user?.fullName || emp.employeeCode,
+      jobTitle: emp.jobTitle,
+    }));
   }
 
   async listBatches(query: QueryBatchesDto) {
@@ -550,5 +614,163 @@ export class AcademicService {
     });
 
     return updated;
+  }
+
+  // ---------------------------------------------------------------------------
+  // EXAM SESSIONS
+  // ---------------------------------------------------------------------------
+
+  async listExamSessions(batchId?: string) {
+    const sessions = await (this.prisma as any).examSession.findMany({
+      where: batchId ? { batchId } : undefined,
+      orderBy: [{ examDate: 'asc' }, { startTime: 'asc' }],
+    });
+
+    if (sessions.length === 0) return [];
+
+    const batchIds = Array.from(new Set(sessions.map((s: any) => s.batchId))) as string[];
+    const batches = await this.prisma.batch.findMany({
+      where: { id: { in: batchIds } },
+      include: { course: { select: { title: true } } },
+    });
+    const batchMap = new Map(batches.map((b) => [b.id, b]));
+
+    return sessions.map((s: any) => {
+      const batch = batchMap.get(s.batchId);
+      return {
+        ...s,
+        examDate:
+          s.examDate instanceof Date
+            ? s.examDate.toISOString().slice(0, 10)
+            : String(s.examDate).slice(0, 10),
+        courseTitle: batch?.course?.title || 'Course Assessment',
+        batchCode: batch?.batchCode || 'BATCH',
+        batchName: batch?.name || '',
+      };
+    });
+  }
+
+  async getExamSessionById(id: string) {
+    const session = await (this.prisma as any).examSession.findUnique({
+      where: { id },
+    });
+    if (!session) {
+      throw new NotFoundException(`Exam session ${id} not found.`);
+    }
+    const batch = await this.prisma.batch.findUnique({
+      where: { id: session.batchId },
+      include: { course: { select: { title: true } } },
+    });
+    return {
+      ...session,
+      examDate:
+        session.examDate instanceof Date
+          ? session.examDate.toISOString().slice(0, 10)
+          : String(session.examDate).slice(0, 10),
+      courseTitle: batch?.course?.title || 'Course Assessment',
+      batchCode: batch?.batchCode || 'BATCH',
+      batchName: batch?.name || '',
+    };
+  }
+
+  async createExamSession(
+    dto: CreateExamSessionDto,
+    actor: AuthenticatedUser,
+  ) {
+    if (dto.passingMarks > dto.maxMarks) {
+      throw new BadRequestException(
+        'Passing marks cannot exceed maximum marks.',
+      );
+    }
+
+    const batch = await this.prisma.batch.findUnique({
+      where: { id: dto.batchId },
+      include: { course: { select: { title: true } } },
+    });
+    if (!batch) {
+      throw new NotFoundException(`Batch ${dto.batchId} not found.`);
+    }
+
+    const examDate = new Date(`${dto.examDate.slice(0, 10)}T00:00:00.000Z`);
+    const created = await (this.prisma as any).examSession.create({
+      data: {
+        title: dto.title.trim(),
+        description: dto.description?.trim() || null,
+        examType: dto.examType || 'MID_TERM',
+        courseId: batch.courseId,
+        batchId: batch.id,
+        examDate,
+        startTime: dto.startTime.trim(),
+        durationMinutes: dto.durationMinutes,
+        venue: dto.venue.trim(),
+        maxMarks: dto.maxMarks,
+        passingMarks: dto.passingMarks,
+        status: dto.status || 'SCHEDULED',
+        createdById: actor.userId,
+      },
+    });
+
+    return {
+      ...created,
+      examDate: created.examDate.toISOString().slice(0, 10),
+      courseTitle: batch.course?.title || 'Course Assessment',
+      batchCode: batch.batchCode,
+      batchName: batch.name,
+    };
+  }
+
+  async updateExamSession(id: string, dto: UpdateExamSessionDto) {
+    const existing = await (this.prisma as any).examSession.findUnique({
+      where: { id },
+    });
+    if (!existing) {
+      throw new NotFoundException(`Exam session ${id} not found.`);
+    }
+
+    const nextMax = dto.maxMarks ?? existing.maxMarks;
+    const nextPass = dto.passingMarks ?? existing.passingMarks;
+    if (nextPass > nextMax) {
+      throw new BadRequestException(
+        'Passing marks cannot exceed maximum marks.',
+      );
+    }
+
+    const updated = await (this.prisma as any).examSession.update({
+      where: { id },
+      data: {
+        title: dto.title !== undefined ? dto.title.trim() : undefined,
+        description:
+          dto.description !== undefined ? dto.description.trim() || null : undefined,
+        examType: dto.examType,
+        examDate: dto.examDate
+          ? new Date(`${dto.examDate.slice(0, 10)}T00:00:00.000Z`)
+          : undefined,
+        startTime: dto.startTime !== undefined ? dto.startTime.trim() : undefined,
+        durationMinutes: dto.durationMinutes,
+        venue: dto.venue !== undefined ? dto.venue.trim() : undefined,
+        maxMarks: dto.maxMarks,
+        passingMarks: dto.passingMarks,
+        status: dto.status,
+      },
+    });
+
+    return {
+      ...updated,
+      examDate:
+        updated.examDate instanceof Date
+          ? updated.examDate.toISOString().slice(0, 10)
+          : String(updated.examDate).slice(0, 10),
+    };
+  }
+
+  async deleteExamSession(id: string) {
+    const existing = await (this.prisma as any).examSession.findUnique({
+      where: { id },
+    });
+    if (!existing) {
+      throw new NotFoundException(`Exam session ${id} not found.`);
+    }
+    await (this.prisma as any).examSession.delete({ where: { id } });
+    return { deleted: true, id };
   }
 }
