@@ -42,7 +42,7 @@ describe('Phase 1 - Unified RBAC & Legacy Role Compatibility Guard Suite', () =>
     assert.equal(rolesGuard.canActivate(context), true);
   });
 
-  it('2. Legacy TRAINER_FACULTY satisfies EMPLOYEE required role', () => {
+  it('2. TRAINER_FACULTY is isolated from EMPLOYEE-only endpoints', () => {
     const reflector = createMockReflector({ roles: ['EMPLOYEE'] });
     const rolesGuard = new RolesGuard(reflector);
 
@@ -52,7 +52,7 @@ describe('Phase 1 - Unified RBAC & Legacy Role Compatibility Guard Suite', () =>
       employmentType: 'FACULTY_TRAINER',
     });
 
-    assert.equal(rolesGuard.canActivate(context), true);
+    assert.throws(() => rolesGuard.canActivate(context), ForbiddenException);
   });
 
   it('3. Legacy EMPLOYEE_INTERN satisfies EMPLOYEE required role', () => {

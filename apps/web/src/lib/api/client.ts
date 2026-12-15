@@ -1,38 +1,31 @@
 import { StandardApiResponse, ApiErrorResponse, AuthTokens } from './types';
 
-const ACCESS_TOKEN_KEY = 'seg_crm_access_token';
-const REFRESH_TOKEN_KEY = 'seg_crm_refresh_token';
-
 class TokenStorage {
+  private accessToken: string | null = null;
+
   getAccessToken(): string | null {
-    if (typeof window === 'undefined') return null;
-    return sessionStorage.getItem(ACCESS_TOKEN_KEY);
+    return this.accessToken;
   }
 
   setAccessToken(token: string): void {
-    if (typeof window === 'undefined') return;
-    sessionStorage.setItem(ACCESS_TOKEN_KEY, token);
+    this.accessToken = token;
   }
 
   getRefreshToken(): string | null {
-    if (typeof window === 'undefined') return null;
-    return localStorage.getItem(REFRESH_TOKEN_KEY);
+    // Refresh token is managed exclusively via HttpOnly cookie
+    return null;
   }
 
-  setRefreshToken(token: string): void {
-    if (typeof window === 'undefined') return;
-    localStorage.setItem(REFRESH_TOKEN_KEY, token);
+  setRefreshToken(_token: string): void {
+    // No-op: refresh token is stored in HttpOnly cookie by the backend
   }
 
   saveTokens(tokens: AuthTokens): void {
     this.setAccessToken(tokens.accessToken);
-    this.setRefreshToken(tokens.refreshToken);
   }
 
   clearTokens(): void {
-    if (typeof window === 'undefined') return;
-    sessionStorage.removeItem(ACCESS_TOKEN_KEY);
-    localStorage.removeItem(REFRESH_TOKEN_KEY);
+    this.accessToken = null;
   }
 }
 
@@ -62,10 +55,20 @@ export interface RequestOptions extends RequestInit {
 class ApiClient {
   private baseUrl: string;
   private refreshPromise: Promise<string | null> | null = null;
+  private sessionGeneration = 0;
 
   constructor() {
     this.baseUrl =
       process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
+  }
+
+  /**
+   * Invalidates any in-flight refresh request so a stale account's refresh
+   * cannot overwrite a newer account's session.
+   */
+  resetSessionState(): void {
+    this.sessionGeneration += 1;
+    this.refreshPromise = null;
   }
 
   private getHeaders(requiresAuth = true, customHeaders: HeadersInit = {}): Headers {
@@ -103,22 +106,22 @@ class ApiClient {
       return this.refreshPromise;
     }
 
-    const refreshToken = tokenStorage.getRefreshToken();
-    if (!refreshToken) {
-      tokenStorage.clearTokens();
-      return null;
-    }
-
+    const startGeneration = this.sessionGeneration;
     this.refreshPromise = (async () => {
       try {
         const response = await fetch(`${this.baseUrl}/auth/refresh`, {
           method: 'POST',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
             Accept: 'application/json',
           },
-          body: JSON.stringify({ refreshToken }),
+          body: JSON.stringify({}),
         });
+
+        if (this.sessionGeneration !== startGeneration) {
+          return null;
+        }
 
         if (!response.ok) {
           tokenStorage.clearTokens();
@@ -126,6 +129,9 @@ class ApiClient {
         }
 
         const envelope: StandardApiResponse<AuthTokens> = await response.json();
+        if (this.sessionGeneration !== startGeneration) {
+          return null;
+        }
         if (envelope.success && envelope.data) {
           tokenStorage.saveTokens(envelope.data);
           return envelope.data.accessToken;
@@ -134,10 +140,14 @@ class ApiClient {
         tokenStorage.clearTokens();
         return null;
       } catch (err) {
-        tokenStorage.clearTokens();
+        if (this.sessionGeneration === startGeneration) {
+          tokenStorage.clearTokens();
+        }
         return null;
       } finally {
-        this.refreshPromise = null;
+        if (this.sessionGeneration === startGeneration) {
+          this.refreshPromise = null;
+        }
       }
     })();
 
@@ -155,6 +165,7 @@ class ApiClient {
 
     let response = await fetch(url, {
       ...rest,
+      credentials: 'include',
       headers,
     });
 
@@ -166,6 +177,7 @@ class ApiClient {
         headers = this.getHeaders(requiresAuth, customHeaders);
         response = await fetch(url, {
           ...rest,
+          credentials: 'include',
           headers,
         });
       } else {

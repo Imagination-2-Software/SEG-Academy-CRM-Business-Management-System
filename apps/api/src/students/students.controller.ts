@@ -26,8 +26,10 @@ import {
   VerifyStudentDocumentDto,
   QueryGlobalDocumentsDto,
   DirectVerifyDocumentDto,
+  ApproveStudentDto,
+  RejectStudentDto,
 } from './dto/students.dto';
-import { Permissions, CurrentUser, AuthenticatedUser } from '../auth';
+import { Permissions, Roles, CurrentUser, AuthenticatedUser } from '../auth';
 
 @ApiTags('Student Management')
 @ApiBearerAuth('bearer-jwt')
@@ -246,5 +248,80 @@ export class StudentsController {
     res.setHeader('Cache-Control', 'private, no-cache, no-store, must-revalidate');
 
     res.end(file.buffer);
+  }
+
+  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN')
+  @Permissions('students:update')
+  @Post(':id/approve')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Approve a pending student registration and issue activation link' })
+  @ApiResponse({ status: 200, description: 'Student approved and invitation token generated' })
+  async approveStudent(
+    @Param('id') id: string,
+    @Body() dto: ApproveStudentDto,
+    @CurrentUser() actor: AuthenticatedUser,
+    @Req() req: Request,
+  ) {
+    const clientMeta = {
+      ipAddress: req.ip || (req.socket?.remoteAddress as string | undefined),
+      userAgent: req.headers['user-agent'] as string | undefined,
+    };
+    return this.studentsService.approveStudent(id, dto, actor, clientMeta);
+  }
+
+  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN')
+  @Permissions('students:update')
+  @Post(':id/reject')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Reject a student registration' })
+  @ApiResponse({ status: 200, description: 'Student rejected' })
+  async rejectStudent(
+    @Param('id') id: string,
+    @Body() dto: RejectStudentDto,
+    @CurrentUser() actor: AuthenticatedUser,
+    @Req() req: Request,
+  ) {
+    const clientMeta = {
+      ipAddress: req.ip || (req.socket?.remoteAddress as string | undefined),
+      userAgent: req.headers['user-agent'] as string | undefined,
+    };
+    return this.studentsService.rejectStudent(id, dto, actor, clientMeta);
+  }
+
+  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN')
+  @Permissions('students:update')
+  @Post(':id/resend-invitation')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Resend activation link for an approved student' })
+  @ApiResponse({ status: 200, description: 'Student activation link regenerated' })
+  async resendStudentInvitation(
+    @Param('id') id: string,
+    @CurrentUser() actor: AuthenticatedUser,
+    @Req() req: Request,
+  ) {
+    const clientMeta = {
+      ipAddress: req.ip || (req.socket?.remoteAddress as string | undefined),
+      userAgent: req.headers['user-agent'] as string | undefined,
+    };
+    return this.studentsService.resendStudentInvitation(id, actor, clientMeta);
+  }
+
+  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN')
+  @Permissions('students:update')
+  @Post(':id/assign-batch')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Assign or switch a student active batch enrolment' })
+  @ApiResponse({ status: 200, description: 'Student batch assigned successfully' })
+  async assignBatch(
+    @Param('id') id: string,
+    @Body('batchId') batchId: string,
+    @CurrentUser() actor: AuthenticatedUser,
+    @Req() req: Request,
+  ) {
+    const clientMeta = {
+      ipAddress: req.ip || (req.socket?.remoteAddress as string | undefined),
+      userAgent: req.headers['user-agent'] as string | undefined,
+    };
+    return this.studentsService.assignBatch(id, batchId, actor, clientMeta);
   }
 }

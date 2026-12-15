@@ -16,9 +16,18 @@ import {
   VerifyStudentDocumentDto,
   QueryGlobalDocumentsDto,
   DirectVerifyDocumentDto,
+  ApproveStudentDto,
+  RejectStudentDto,
 } from './dto/students.dto';
-import { AuthenticatedUser } from '../auth';
-import { Prisma, DocumentType, DocumentVerificationStatus } from '@seg/database';
+import { AuthenticatedUser, PasswordService } from '../auth';
+import {
+  Prisma,
+  DocumentType,
+  DocumentVerificationStatus,
+  StudentApprovalStatus,
+  AccountStatus,
+  EnrolmentStatus,
+} from '@seg/database';
 
 export const PRISMA_TO_FRONTEND_DOC_TYPE: Record<string, string> = {
   TRANSCRIPT: 'ACADEMIC_TRANSCRIPT',
@@ -56,6 +65,7 @@ export class StudentsService {
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
     private readonly documentStorageService: DocumentStorageService,
+    private readonly passwordService?: PasswordService,
   ) {}
 
   /**
@@ -102,6 +112,25 @@ export class StudentsService {
 
     const studentCode = await this.generateStudentCode();
 
+    if (dto.batchId) {
+      const batch = await this.prisma.batch.findUnique({
+        where: { id: dto.batchId },
+        include: { course: { select: { id: true, isActive: true } } },
+      });
+      if (!batch) {
+        throw new NotFoundException(`Batch with ID "${dto.batchId}" not found.`);
+      }
+      if (!batch.course?.isActive) {
+        throw new BadRequestException('Cannot enrol student in an inactive course.');
+      }
+      if (batch.status === 'CANCELLED') {
+        throw new BadRequestException('Cannot enrol student in a cancelled batch.');
+      }
+      if (dto.courseId && batch.courseId !== dto.courseId) {
+        throw new BadRequestException('Selected batch does not belong to the selected course.');
+      }
+    }
+
     const student = await this.prisma.profileStudent.create({
       data: {
         studentCode,
@@ -121,6 +150,18 @@ export class StudentsService {
         guardianName: dto.guardianName?.trim() || null,
         guardianPhone: dto.guardianPhone?.trim() || null,
         guardianEmail: dto.guardianEmail?.trim()?.toLowerCase() || null,
+        approvalStatus: StudentApprovalStatus.PENDING_APPROVAL,
+        ...(dto.batchId
+          ? {
+              enrolments: {
+                create: {
+                  batchId: dto.batchId,
+                  enrolmentNumber: `ENR-${new Date().getFullYear().toString().slice(-2)}-${Date.now().toString().slice(-6)}`,
+                  status: EnrolmentStatus.APPLIED,
+                },
+              },
+            }
+          : {}),
       },
       include: {
         enrolments: true,
@@ -224,6 +265,12 @@ export class StudentsService {
     const student = await this.prisma.profileStudent.findUnique({
       where: { id },
       include: {
+        user: {
+          select: { id: true, status: true },
+        },
+        approvedBy: {
+          select: { id: true, fullName: true, email: true },
+        },
         documents: {
           orderBy: { createdAt: 'desc' },
         },
@@ -773,5 +820,383 @@ export class StudentsService {
       verifiedAt: updated.verifiedAt,
       verifiedBy: updated.verifiedBy?.user?.fullName || null,
     };
+  }
+
+  private async issueStudentInvitationTokenTx(
+    tx: Prisma.TransactionClient,
+    studentId: string,
+    userId: string,
+    actorUserId: string,
+  ): Promise<{ rawToken: string; expiresAt: Date }> {
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + 72 * 60 * 60 * 1000);
+    const rawToken = this.passwordService!.generateRandomToken(32);
+    const tokenHash = this.passwordService!.hashToken(rawToken);
+
+    await tx.studentInvitationToken.updateMany({
+      where: {
+        studentId,
+        usedAt: null,
+        revokedAt: null,
+      },
+      data: {
+        revokedAt: now,
+      },
+    });
+
+    await tx.studentInvitationToken.create({
+      data: {
+        studentId,
+        userId,
+        tokenHash,
+        createdById: actorUserId,
+        expiresAt,
+      },
+    });
+
+    return { rawToken, expiresAt };
+  }
+
+  async approveStudent(
+    id: string,
+    dto: ApproveStudentDto,
+    actor: AuthenticatedUser,
+    clientMeta?: { ipAddress?: string; userAgent?: string },
+  ) {
+    const existing = await this.prisma.profileStudent.findUnique({
+      where: { id },
+      include: { user: { include: { role: true } } },
+    });
+
+    if (!existing) {
+      throw new NotFoundException(`Student with ID "${id}" not found.`);
+    }
+
+    if (existing.approvalStatus === StudentApprovalStatus.APPROVED) {
+      throw new ConflictException('Student registration is already approved.');
+    }
+
+    if (existing.approvalStatus === StudentApprovalStatus.REJECTED) {
+      throw new BadRequestException('Rejected student registration cannot be approved.');
+    }
+
+    let studentRole = await this.prisma.role.findUnique({
+      where: { code: 'STUDENT' },
+    });
+    if (!studentRole) {
+      studentRole = await this.prisma.role.upsert({
+        where: { code: 'STUDENT' },
+        update: {},
+        create: {
+          code: 'STUDENT',
+          name: 'Student',
+          description: 'External student access to personal learning and billing data.',
+          isSystem: true,
+        },
+      });
+    }
+
+    const now = new Date();
+    const placeholderPasswordHash = await this.passwordService!.hashPassword(
+      this.passwordService!.generateRandomToken(32),
+    );
+
+    const { rawToken, expiresAt } = await this.prisma.$transaction(async (tx) => {
+      let targetUserId = existing.userId;
+
+      if (!targetUserId) {
+        const existingUser = await tx.user.findUnique({
+          where: { email: existing.email },
+          include: { role: true },
+        });
+
+        if (existingUser) {
+          if (existingUser.role.code !== 'STUDENT') {
+            throw new ConflictException(
+              `A non-student user account already exists with email ${existing.email}.`,
+            );
+          }
+          targetUserId = existingUser.id;
+        } else {
+          const createdUser = await tx.user.create({
+            data: {
+              email: existing.email,
+              passwordHash: placeholderPasswordHash,
+              fullName: existing.fullName,
+              phoneNumber: existing.phoneNumber,
+              roleId: studentRole.id,
+              status: AccountStatus.INVITED,
+            },
+          });
+          targetUserId = createdUser.id;
+        }
+      }
+
+      await tx.profileStudent.update({
+        where: { id: existing.id },
+        data: {
+          userId: targetUserId,
+          approvalStatus: StudentApprovalStatus.APPROVED,
+          approvedById: actor.userId,
+          approvedAt: now,
+          rejectionReason: null,
+          invitedAt: now,
+        },
+      });
+
+      if (tx.enrolment?.updateMany) {
+        await tx.enrolment.updateMany({
+          where: {
+            studentId: existing.id,
+            status: EnrolmentStatus.APPLIED,
+          },
+          data: {
+            status: EnrolmentStatus.ENROLLED,
+          },
+        });
+      }
+
+      return this.issueStudentInvitationTokenTx(tx, existing.id, targetUserId, actor.userId);
+    });
+
+    await this.auditService.log({
+      action: 'STUDENT_APPROVED',
+      resource: 'ProfileStudent',
+      resourceId: existing.id,
+      actorUserId: actor.userId,
+      ipAddress: clientMeta?.ipAddress,
+      userAgent: clientMeta?.userAgent,
+      payload: {
+        studentCode: existing.studentCode,
+        email: existing.email,
+        notes: dto.notes?.trim() || null,
+      },
+    });
+
+    const updated = await this.getStudentById(existing.id);
+    const isProduction = process.env.NODE_ENV === 'production';
+
+    return {
+      ...updated,
+      invitation: {
+        expiresAt,
+        ...(!isProduction
+          ? {
+              invitationToken: rawToken,
+              activationPath: `/activate-student?token=${rawToken}`,
+            }
+          : {}),
+      },
+    };
+  }
+
+  async rejectStudent(
+    id: string,
+    dto: RejectStudentDto,
+    actor: AuthenticatedUser,
+    clientMeta?: { ipAddress?: string; userAgent?: string },
+  ) {
+    const existing = await this.prisma.profileStudent.findUnique({
+      where: { id },
+    });
+
+    if (!existing) {
+      throw new NotFoundException(`Student with ID "${id}" not found.`);
+    }
+
+    if (existing.approvalStatus === StudentApprovalStatus.REJECTED) {
+      throw new BadRequestException('Student registration is already rejected.');
+    }
+
+    const now = new Date();
+    const reason = dto.reason.trim();
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.profileStudent.update({
+        where: { id: existing.id },
+        data: {
+          approvalStatus: StudentApprovalStatus.REJECTED,
+          approvedById: actor.userId,
+          approvedAt: now,
+          rejectionReason: reason,
+        },
+      });
+
+      await tx.studentInvitationToken.updateMany({
+        where: {
+          studentId: existing.id,
+          usedAt: null,
+          revokedAt: null,
+        },
+        data: { revokedAt: now },
+      });
+
+      if (existing.userId) {
+        await tx.user.update({
+          where: { id: existing.userId },
+          data: { status: AccountStatus.REJECTED },
+        });
+        await tx.refreshToken.updateMany({
+          where: { userId: existing.userId, isRevoked: false },
+          data: { isRevoked: true },
+        });
+      }
+    });
+
+    await this.auditService.log({
+      action: 'STUDENT_REJECTED',
+      resource: 'ProfileStudent',
+      resourceId: existing.id,
+      actorUserId: actor.userId,
+      ipAddress: clientMeta?.ipAddress,
+      userAgent: clientMeta?.userAgent,
+      payload: {
+        studentCode: existing.studentCode,
+        email: existing.email,
+        reason,
+      },
+    });
+
+    return this.getStudentById(existing.id);
+  }
+
+  async resendStudentInvitation(
+    id: string,
+    actor: AuthenticatedUser,
+    clientMeta?: { ipAddress?: string; userAgent?: string },
+  ) {
+    const existing = await this.prisma.profileStudent.findUnique({
+      where: { id },
+      include: { user: true },
+    });
+
+    if (!existing) {
+      throw new NotFoundException(`Student with ID "${id}" not found.`);
+    }
+
+    if (existing.approvalStatus !== StudentApprovalStatus.APPROVED || !existing.userId) {
+      throw new BadRequestException('Student must be approved before issuing an activation link.');
+    }
+
+    if (existing.activatedAt || existing.user?.status === AccountStatus.ACTIVE) {
+      throw new BadRequestException('Student account is already activated.');
+    }
+
+    const now = new Date();
+    const { rawToken, expiresAt } = await this.prisma.$transaction(async (tx) => {
+      await tx.profileStudent.update({
+        where: { id: existing.id },
+        data: { invitedAt: now },
+      });
+      return this.issueStudentInvitationTokenTx(tx, existing.id, existing.userId!, actor.userId);
+    });
+
+    await this.auditService.log({
+      action: 'STUDENT_INVITATION_RESENT',
+      resource: 'ProfileStudent',
+      resourceId: existing.id,
+      actorUserId: actor.userId,
+      ipAddress: clientMeta?.ipAddress,
+      userAgent: clientMeta?.userAgent,
+      payload: {
+        studentCode: existing.studentCode,
+        email: existing.email,
+      },
+    });
+
+    const isProduction = process.env.NODE_ENV === 'production';
+    return {
+      success: true,
+      studentId: existing.id,
+      email: existing.email,
+      expiresAt,
+      message: 'Student activation link generated successfully.',
+      ...(!isProduction
+        ? {
+            invitationToken: rawToken,
+            activationPath: `/activate-student?token=${rawToken}`,
+          }
+        : {}),
+    };
+  }
+
+  /**
+   * Assign or switch a student's active batch enrolment.
+   * Transitions any previous active ENROLLED enrolment to ON_HOLD while preserving
+   * all historical attendance, marks, and submissions.
+   */
+  async assignBatch(
+    studentId: string,
+    batchId: string,
+    actor: AuthenticatedUser,
+    clientMeta?: { ipAddress?: string; userAgent?: string },
+  ) {
+    const student = await this.prisma.profileStudent.findUnique({
+      where: { id: studentId },
+      select: { id: true, studentCode: true, fullName: true },
+    });
+    if (!student) {
+      throw new NotFoundException(`Student with ID ${studentId} not found.`);
+    }
+
+    const batch = await this.prisma.batch.findUnique({
+      where: { id: batchId },
+      include: { course: { select: { id: true, title: true, code: true } } },
+    });
+    if (!batch) {
+      throw new NotFoundException(`Batch with ID ${batchId} not found.`);
+    }
+    if (batch.status === 'CANCELLED' || batch.status === 'COMPLETED') {
+      throw new BadRequestException(
+        `Cannot assign student to a ${batch.status.toLowerCase()} batch.`,
+      );
+    }
+
+    // Transition previous active enrolments on other batches to ON_HOLD
+    await this.prisma.enrolment.updateMany({
+      where: {
+        studentId,
+        batchId: { not: batchId },
+        status: 'ENROLLED',
+      },
+      data: { status: 'ON_HOLD' },
+    });
+
+    const existing = await this.prisma.enrolment.findUnique({
+      where: { studentId_batchId: { studentId, batchId } },
+    });
+
+    const enrolment = existing
+      ? await this.prisma.enrolment.update({
+          where: { id: existing.id },
+          data: { status: 'ENROLLED' },
+          include: { batch: { include: { course: true } } },
+        })
+      : await this.prisma.enrolment.create({
+          data: {
+            studentId,
+            batchId,
+            enrolmentNumber: `ENR-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`,
+            status: 'ENROLLED',
+          },
+          include: { batch: { include: { course: true } } },
+        });
+
+    await this.auditService.log({
+      action: 'STUDENT_BATCH_ASSIGNED',
+      resource: 'Enrolment',
+      resourceId: enrolment.id,
+      actorUserId: actor.userId,
+      ipAddress: clientMeta?.ipAddress,
+      userAgent: clientMeta?.userAgent,
+      payload: {
+        studentId,
+        studentCode: student.studentCode,
+        batchId,
+        batchCode: batch.batchCode,
+      },
+    });
+
+    return enrolment;
   }
 }

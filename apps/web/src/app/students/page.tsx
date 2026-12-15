@@ -1,10 +1,12 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { AppShell } from '@/components/layout';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Badge } from '@/components/ui/badge';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { studentsService, StudentSummary } from '@/lib/api/students';
 import { useAuth } from '@/lib/auth';
@@ -21,23 +23,40 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 
-export default function StudentsPage() {
+function StudentsPageContent() {
   const { hasPermission } = useAuth();
   const [students, setStudents] = useState<StudentSummary[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [limit] = useState(10);
   const [totalPages, setTotalPages] = useState(1);
+  const searchParams = useSearchParams();
+  const initialApproval = searchParams.get('approvalStatus');
+  const validInitialApproval =
+    initialApproval === 'PENDING_APPROVAL' ||
+    initialApproval === 'APPROVED' ||
+    initialApproval === 'REJECTED'
+      ? initialApproval
+      : 'ALL';
+
   const [search, setSearch] = useState('');
+  const [approvalFilter, setApprovalFilter] = useState<'ALL' | 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED'>(
+    validInitialApproval,
+  );
   const [isLoading, setIsLoading] = useState(true);
 
-  const fetchStudents = async (targetPage = 1, searchTerm = '') => {
+  const fetchStudents = async (
+    targetPage = 1,
+    searchTerm = '',
+    targetApproval: 'ALL' | 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED' = approvalFilter,
+  ) => {
     setIsLoading(true);
     try {
       const res = await studentsService.getStudents({
         page: targetPage,
         limit,
         search: searchTerm,
+        ...(targetApproval !== 'ALL' ? { approvalStatus: targetApproval } : {}),
       });
 
       setStudents(res.data);
@@ -52,12 +71,12 @@ export default function StudentsPage() {
   };
 
   useEffect(() => {
-    fetchStudents(1, search);
+    fetchStudents(1, search, approvalFilter);
   }, []);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    fetchStudents(1, search);
+    fetchStudents(1, search, approvalFilter);
   };
 
   return (
@@ -95,6 +114,21 @@ export default function StudentsPage() {
                 onChange={(e) => setSearch(e.target.value)}
               />
             </div>
+            <select
+              aria-label="Filter by approval status"
+              value={approvalFilter}
+              onChange={(e) => {
+                const next = e.target.value as 'ALL' | 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED';
+                setApprovalFilter(next);
+                fetchStudents(1, search, next);
+              }}
+              className="h-9 rounded-md border border-input bg-background px-3 text-xs font-medium text-foreground"
+            >
+              <option value="ALL">All Approvals</option>
+              <option value="PENDING_APPROVAL">Pending Approval</option>
+              <option value="APPROVED">Approved</option>
+              <option value="REJECTED">Rejected</option>
+            </select>
             <Button type="submit" size="sm" className="bg-seg-plum text-white hover:bg-seg-plum/90 h-9 px-4 text-xs font-semibold">
               Search
             </Button>
@@ -111,6 +145,7 @@ export default function StudentsPage() {
                   <th className="px-5 py-3">Full Name</th>
                   <th className="px-5 py-3">Contact</th>
                   <th className="px-5 py-3">Location</th>
+                  <th className="px-5 py-3">Approval</th>
                   <th className="px-5 py-3">Documents</th>
                   <th className="px-5 py-3 text-right">Action</th>
                 </tr>
@@ -154,6 +189,26 @@ export default function StudentsPage() {
                       </td>
                       <td className="px-5 py-3.5 text-muted-foreground">
                         {stu.city ? `${stu.city}, ${stu.country || 'India'}` : (stu.country || '-')}
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <Link href={`/students/${stu.id}`} title="Review student onboarding & approval">
+                          <Badge
+                            variant={
+                              stu.approvalStatus === 'APPROVED'
+                                ? 'success'
+                                : stu.approvalStatus === 'REJECTED'
+                                  ? 'destructive'
+                                  : 'warning'
+                            }
+                            className="cursor-pointer hover:opacity-80"
+                          >
+                            {stu.approvalStatus === 'APPROVED'
+                              ? 'Approved'
+                              : stu.approvalStatus === 'REJECTED'
+                                ? 'Rejected'
+                                : 'Pending Approval'}
+                          </Badge>
+                        </Link>
                       </td>
                       <td className="px-5 py-3.5">
                         <span className="inline-flex items-center gap-1 rounded bg-muted/60 px-2 py-0.5 text-[11px] font-medium text-foreground border border-border/50">
@@ -212,5 +267,19 @@ export default function StudentsPage() {
         </div>
       </div>
     </AppShell>
+  );
+}
+
+export default function StudentsPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-[50vh] items-center justify-center text-xs text-muted-foreground">
+          Loading student directory...
+        </div>
+      }
+    >
+      <StudentsPageContent />
+    </Suspense>
   );
 }

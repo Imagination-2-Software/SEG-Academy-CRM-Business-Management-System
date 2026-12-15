@@ -59,3 +59,9 @@ Thumbs.db
 
 # Local database backups
 *.dump
+
+# Generated test build files
+apps/web/.test-dist/
+
+# Local pre-migration snapshots
+pre_migration_snapshot_*.txt

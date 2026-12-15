@@ -478,9 +478,10 @@ export const billingService = {
   },
 
   async recordPayment(payload: RecordPaymentPayload): Promise<Payment> {
+    const { invoiceId, ...body } = payload;
     const res: any = await apiClient.post(
-      `/invoices/${payload.invoiceId}/payments`,
-      payload,
+      `/invoices/${invoiceId}/payments`,
+      body,
     );
     if (res?.success && res?.data) {
       return res.data;

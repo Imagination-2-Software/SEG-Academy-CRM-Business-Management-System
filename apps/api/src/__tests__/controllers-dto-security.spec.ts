@@ -128,7 +128,11 @@ describe('Part 15 Backend Quality Assurance: Comprehensive Security, Controller 
         getSetupStatus: async () => ({ initialized: true, message: 'Ready' }),
         login: async (dto: any, meta: any) => {
           loginCalled = true;
-          return { accessToken: 'mock-access', refreshToken: 'mock-refresh' };
+          return {
+            accessToken: 'mock-access',
+            refreshToken: 'mock-refresh',
+            tokens: { refreshToken: 'mock-refresh' },
+          };
         },
       };
       const controller = new AuthController(mockAuthService, {} as any);
@@ -136,9 +140,20 @@ describe('Part 15 Backend Quality Assurance: Comprehensive Security, Controller 
       const status = await controller.getSetupStatus();
       assert.equal(status.initialized, true);
 
-      const result = await controller.login({ email: 'admin@seg.com', password: 'Password123!' }, mockReq);
+      let issuedCookie = '';
+      const mockRes: any = {
+        cookie: (_name: string, val: string) => {
+          issuedCookie = val;
+        },
+      };
+      const result = await controller.login(
+        { email: 'admin@seg.com', password: 'Password123!' },
+        mockReq,
+        mockRes,
+      );
       assert.equal(loginCalled, true);
       assert.equal((result as any).accessToken, 'mock-access');
+      assert.equal(issuedCookie, 'mock-refresh');
     });
   });
 

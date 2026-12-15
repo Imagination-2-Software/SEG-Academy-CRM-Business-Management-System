@@ -34,7 +34,7 @@ export function OrgNav() {
   ];
 
   return (
-    <div className="flex items-center gap-1 border-b border-border/80 pb-px">
+    <div className="flex items-center gap-1 overflow-x-auto border-b border-border/80 pb-px">
       {tabs.map((tab) => {
         const Icon = tab.icon;
         return (
@@ -42,6 +42,7 @@ export function OrgNav() {
             key={tab.href}
             href={tab.href}
             className={cn(
+              'flex shrink-0 whitespace-nowrap items-center gap-2 border-b-2 px-3.5 py-2.5 text-xs font-semibold transition-colors',
               'flex items-center gap-2 border-b-2 px-3.5 py-2.5 text-xs font-semibold transition-colors',
               tab.isActive
                 ? 'border-seg-plum text-seg-plum dark:border-seg-plum-hover dark:text-foreground'

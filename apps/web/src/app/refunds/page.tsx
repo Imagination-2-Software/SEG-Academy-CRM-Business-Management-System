@@ -84,8 +84,8 @@ export default function RefundsPage() {
 
         {/* Search & Filter Bar */}
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center border-b border-border/80 pb-4">
-          <form onSubmit={handleSearchSubmit} className="flex items-center gap-2">
-            <div className="relative w-72">
+          <form onSubmit={handleSearchSubmit} className="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto">
+            <div className="relative w-full sm:w-72">
               <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
               <Input
                 type="search"

@@ -142,6 +142,13 @@ export interface UpdateCoursePayload {
   isActive?: boolean;
 }
 
+export interface CoursePlanDayPayload {
+  dayNumber: number;
+  topic: string;
+  moduleName?: string;
+  description?: string;
+}
+
 export interface CreateBatchPayload {
   courseId: string;
   batchCode: string;
@@ -150,6 +157,7 @@ export interface CreateBatchPayload {
   endDate?: string;
   capacity: number;
   instructorId?: string;
+  coursePlanDays?: CoursePlanDayPayload[];
 }
 
 export interface UpdateBatchPayload {
@@ -264,6 +272,18 @@ export const academicService = {
   /**
    * List batches with status, course, and search filters.
    */
+  async listEligibleInstructors(): Promise<
+    Array<{ id: string; employeeCode: string; fullName: string; jobTitle: string }>
+  > {
+    const res = await apiClient.get<
+      Array<{ id: string; employeeCode: string; fullName: string; jobTitle: string }>
+    >('/batches/instructors');
+    if (res.success && Array.isArray(res.data)) {
+      return res.data;
+    }
+    return [];
+  },
+
   async listBatches(params?: QueryBatchesParams): Promise<PaginatedBatchesResponse> {
     const searchParams = new URLSearchParams();
     if (params?.page) searchParams.set('page', params.page.toString());
@@ -366,5 +386,52 @@ export const academicService = {
       return res.data;
     }
     throw new Error(res.message || 'Failed to update enrolment status.');
+  },
+
+  // ---------------------------------------------------------------------------
+  // EXAM SESSIONS
+  // ---------------------------------------------------------------------------
+
+  async listExamSessions(batchId?: string): Promise<any[]> {
+    const query = batchId ? `?batchId=${encodeURIComponent(batchId)}` : '';
+    const res = await apiClient.get<any[]>(`/exams${query}`);
+    if (res.success && res.data) {
+      return Array.isArray(res.data) ? res.data : [];
+    }
+    return [];
+  },
+
+  async createExamSession(payload: {
+    title: string;
+    description?: string;
+    examType?: string;
+    batchId: string;
+    examDate: string;
+    startTime: string;
+    durationMinutes: number;
+    venue: string;
+    maxMarks: number;
+    passingMarks: number;
+  }): Promise<any> {
+    const res = await apiClient.post<any>('/exams', payload);
+    if (res.success && res.data) {
+      return res.data;
+    }
+    throw new Error(res.message || 'Failed to schedule exam session.');
+  },
+
+  async updateExamSession(id: string, payload: Record<string, any>): Promise<any> {
+    const res = await apiClient.patch<any>(`/exams/${id}`, payload);
+    if (res.success && res.data) {
+      return res.data;
+    }
+    throw new Error(res.message || 'Failed to update exam session.');
+  },
+
+  async deleteExamSession(id: string): Promise<void> {
+    const res = await apiClient.delete(`/exams/${id}`);
+    if (!res.success) {
+      throw new Error(res.message || 'Failed to delete exam session.');
+    }
   },
 };

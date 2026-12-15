@@ -371,7 +371,7 @@ export default function BatchDetailsPage() {
         )}
 
         {/* Quick Cohort Summary Cards */}
-        <div className="grid gap-4 sm:grid-cols-4">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <Card className="border-border/60">
             <CardHeader className="pb-1.5">
               <CardTitle className="text-xs font-medium text-muted-foreground">Enrolment Capacity</CardTitle>
@@ -448,7 +448,7 @@ export default function BatchDetailsPage() {
                   <select
                     value={selectedStudentId}
                     onChange={(e) => setSelectedStudentId(e.target.value)}
-                    className="h-9 rounded-md border border-input bg-background px-3 text-xs w-64"
+                    className="h-9 rounded-md border border-input bg-background px-3 text-xs w-full sm:w-64 min-w-0"
                     disabled={isCapacityReached || isEnrolling}
                   >
                     {students.map((stu) => (

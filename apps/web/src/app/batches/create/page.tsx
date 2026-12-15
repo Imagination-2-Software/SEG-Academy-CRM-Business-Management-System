@@ -1,365 +1,239 @@
 'use client';
 
-import React, { useState, useEffect, Suspense } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import React, { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { AppShell } from '@/components/layout';
+import { academicService, CourseSummary, CoursePlanDayPayload } from '@/lib/api/academic';
+import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from '@/components/ui/card';
-import { academicService, CourseSummary, CreateBatchPayload } from '@/lib/api/academic';
-import { organizationService, EmployeeSummary } from '@/lib/api/organization';
-import { ArrowLeft, Save, AlertCircle, BookOpen, CheckCircle2 } from 'lucide-react';
+import { AlertCircle, ArrowLeft, CheckCircle2, Plus, Trash2 } from 'lucide-react';
 
-function CreateBatchForm() {
+export default function CreateBatchPage() {
   const router = useRouter();
-  const searchParams = useSearchParams();
-  const preselectedCourseId = searchParams.get('courseId');
-
   const [courses, setCourses] = useState<CourseSummary[]>([]);
-  const [employees, setEmployees] = useState<EmployeeSummary[]>([]);
-  const [selectedCourse, setSelectedCourse] = useState<CourseSummary | null>(null);
-  const [isInitializing, setIsInitializing] = useState(true);
-  const [isLoading, setIsLoading] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
-  const [formData, setFormData] = useState({
-    courseId: '',
-    batchCode: '',
-    name: '',
-    startDate: '',
-    endDate: '',
-    capacity: 30,
-    instructorId: '',
-  });
+  const [courseId, setCourseId] = useState('');
+  const [batchCode, setBatchCode] = useState('');
+  const [name, setName] = useState('');
+  const [startDate, setStartDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [endDate, setEndDate] = useState('');
+  const [capacity, setCapacity] = useState(30);
+  const [durationPreset, setDurationPreset] = useState<'45' | '60' | 'custom'>('45');
+  const [customDays, setCustomDays] = useState(30);
+  const [planDays, setPlanDays] = useState<CoursePlanDayPayload[]>([
+    { dayNumber: 1, topic: '', moduleName: '', description: '' },
+  ]);
+  const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
 
   useEffect(() => {
-    async function initialize() {
-      setIsInitializing(true);
-      try {
-        const [coursesRes, staffRes] = await Promise.all([
-          academicService.listCourses({ limit: 100, isActive: true }),
-          organizationService.getEmployees().catch(() => []),
-        ]);
+    academicService
+      .listCourses({ limit: 100, isActive: true })
+      .then((res) => {
+        setCourses(res.data || []);
+        if (res.data?.length > 0) setCourseId(res.data[0].id);
+      })
+      .catch(() => {});
+  }, []);
 
-        const courseList = coursesRes.data;
-        setCourses(courseList);
-        setEmployees(staffRes);
+  const maxDurationDays = durationPreset === 'custom' ? Math.max(1, Number(customDays) || 1) : Number(durationPreset);
 
-        let initialCourseId = '';
-        if (preselectedCourseId) {
-          const match = courseList.find((c) => c.id === preselectedCourseId);
-          if (match) {
-            initialCourseId = match.id;
-            setSelectedCourse(match);
-          } else {
-            // If not found in page 1 list, attempt direct fetch
-            try {
-              const directCourse = await academicService.getCourseById(preselectedCourseId);
-              if (directCourse) {
-                setCourses((prev) => [directCourse, ...prev.filter((p) => p.id !== directCourse.id)]);
-                initialCourseId = directCourse.id;
-                setSelectedCourse(directCourse);
-              }
-            } catch {
-              // Gracefully fallback to first course if preselected ID is invalid
-              if (courseList.length > 0) {
-                initialCourseId = courseList[0].id;
-                setSelectedCourse(courseList[0]);
-              }
-            }
-          }
-        } else if (courseList.length > 0) {
-          initialCourseId = courseList[0].id;
-          setSelectedCourse(courseList[0]);
-        }
-
-        if (initialCourseId) {
-          setFormData((prev) => ({ ...prev, courseId: initialCourseId }));
-        }
-      } catch (err: any) {
-        setErrorMessage(err.message || 'Failed to load courses.');
-      } finally {
-        setIsInitializing(false);
-      }
+  const handleAddDay = () => {
+    if (planDays.length >= maxDurationDays) {
+      setError(`Cannot exceed selected duration of ${maxDurationDays} days.`);
+      return;
     }
-
-    initialize();
-  }, [preselectedCourseId]);
-
-  const handleCourseChange = (courseId: string) => {
-    const course = courses.find((c) => c.id === courseId) || null;
-    setSelectedCourse(course);
-    setFormData((prev) => ({ ...prev, courseId }));
+    const nextDay = planDays.length > 0 ? Math.max(...planDays.map((d) => d.dayNumber)) + 1 : 1;
+    setPlanDays((prev) => [...prev, { dayNumber: nextDay, topic: '', moduleName: '', description: '' }]);
   };
 
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
-    setFormData((prev) => ({
-      ...prev,
-      [e.target.name]: e.target.value,
-    }));
+  const handleRemoveDay = (dayNumber: number) => {
+    setPlanDays((prev) =>
+      prev
+        .filter((d) => d.dayNumber !== dayNumber)
+        .map((d, idx) => ({ ...d, dayNumber: idx + 1 })),
+    );
+  };
+
+  const updateDay = (dayNumber: number, field: keyof CoursePlanDayPayload, value: string) => {
+    setPlanDays((prev) =>
+      prev.map((d) => (d.dayNumber === dayNumber ? { ...d, [field]: value } : d)),
+    );
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setErrorMessage(null);
+    setError(null);
+    setSuccess(null);
 
-    // Validation
-    if (!formData.courseId || !formData.batchCode.trim() || !formData.name.trim() || !formData.startDate) {
-      setErrorMessage('Please fill in all mandatory fields.');
-      return;
-    }
-
-    if (formData.endDate && new Date(formData.endDate) <= new Date(formData.startDate)) {
-      setErrorMessage('End date must be after the start date.');
-      return;
-    }
-
-    const capacityNum = Number(formData.capacity);
-    if (isNaN(capacityNum) || capacityNum < 1 || capacityNum > 500) {
-      setErrorMessage('Seat capacity must be an integer between 1 and 500.');
-      return;
-    }
-
-    setIsLoading(true);
-
-    try {
-      const payload: CreateBatchPayload = {
-        courseId: formData.courseId,
-        batchCode: formData.batchCode.trim().toUpperCase(),
-        name: formData.name.trim(),
-        startDate: formData.startDate,
-        endDate: formData.endDate ? formData.endDate : undefined,
-        capacity: capacityNum,
-        instructorId: formData.instructorId ? formData.instructorId : undefined,
-      };
-
-      const newBatch = await academicService.createBatch(payload);
-
-      // Successfully created -> redirect to newly created batch dossier
-      if (newBatch && newBatch.id) {
-        router.push(`/batches/${newBatch.id}`);
-      } else {
-        router.push('/batches');
+    for (const d of planDays) {
+      if (!d.topic.trim()) {
+        setError(`Day ${d.dayNumber} must have a topic before creating the batch.`);
+        return;
       }
+    }
+
+    setIsSaving(true);
+    try {
+      await academicService.createBatch({
+        courseId,
+        batchCode,
+        name,
+        startDate,
+        endDate: endDate || undefined,
+        capacity: Number(capacity) || 30,
+        coursePlanDays: planDays.map((d) => ({
+          dayNumber: d.dayNumber,
+          topic: d.topic.trim(),
+          moduleName: d.moduleName?.trim() || undefined,
+          description: d.description?.trim() || undefined,
+        })),
+      });
+      setSuccess('Batch and day-wise course plan created successfully.');
+      setTimeout(() => router.push('/courses'), 800);
     } catch (err: any) {
-      setErrorMessage(err.message || 'Failed to schedule batch cohort. Please check parameters.');
-      setIsLoading(false);
+      setError(err?.message || 'Failed to create batch.');
+    } finally {
+      setIsSaving(false);
     }
   };
 
-  if (isInitializing) {
-    return (
-      <div className="flex min-h-[40vh] items-center justify-center">
-        <div className="h-8 w-8 animate-spin rounded-full border-4 border-seg-orange border-t-transparent" />
-      </div>
-    );
-  }
-
   return (
-    <div className="mx-auto max-w-2xl space-y-6">
-      <div className="flex items-center gap-3">
-        <Link href="/batches">
-          <Button variant="outline" size="sm" className="h-8 text-xs">
-            <ArrowLeft className="mr-1.5 h-3.5 w-3.5" />
-            Cohorts
-          </Button>
-        </Link>
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">
-            Schedule Batch Cohort
-          </h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Configure calendar intake dates, academic course offering, and seat limits
-          </p>
-        </div>
-      </div>
-
-      <form onSubmit={handleSubmit}>
-        <Card className="border-border/60 shadow-sm">
-          <CardHeader>
-            <CardTitle>Cohort Configuration</CardTitle>
-            <CardDescription>
-              Assign a parent academic course, schedule cohort dates, and set maximum seat limits.
-            </CardDescription>
-          </CardHeader>
-
-          <CardContent className="space-y-4">
-            {errorMessage && (
-              <div className="flex items-center gap-2 rounded-md bg-destructive/10 p-3 text-xs text-destructive">
-                <AlertCircle className="h-4 w-4 shrink-0" />
-                <span>{errorMessage}</span>
-              </div>
-            )}
-
-            {/* Parent Course Selector */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-semibold text-foreground">
-                  Parent Academic Course <span className="text-destructive">*</span>
-                </label>
-                {selectedCourse && (
-                  <span className="text-[11px] font-mono text-seg-orange font-semibold">
-                    {selectedCourse.code} • {selectedCourse.durationWeeks} weeks
-                  </span>
-                )}
-              </div>
-              <select
-                name="courseId"
-                value={formData.courseId}
-                onChange={(e) => handleCourseChange(e.target.value)}
-                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-xs"
-                required
-              >
-                {courses.length === 0 ? (
-                  <option value="" disabled>No active courses available</option>
-                ) : (
-                  courses.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.code} — {c.title}
-                    </option>
-                  ))
-                )}
-              </select>
-              {selectedCourse && selectedCourse.description && (
-                <p className="text-[11px] text-muted-foreground line-clamp-1 italic">
-                  {selectedCourse.description}
-                </p>
-              )}
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-foreground">
-                  Batch Code <span className="text-destructive">*</span>
-                </label>
-                <Input
-                  name="batchCode"
-                  placeholder="e.g. FSW-2026-A"
-                  value={formData.batchCode}
-                  onChange={handleChange}
-                  required
-                  className="h-9 text-xs font-mono"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-foreground">
-                  Seat Capacity <span className="text-destructive">*</span>
-                </label>
-                <Input
-                  name="capacity"
-                  type="number"
-                  min="1"
-                  max="500"
-                  value={formData.capacity}
-                  onChange={handleChange}
-                  required
-                  className="h-9 text-xs"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-foreground">
-                Cohort Name <span className="text-destructive">*</span>
-              </label>
-              <Input
-                name="name"
-                placeholder="e.g. Cohort Alpha Morning 2026"
-                value={formData.name}
-                onChange={handleChange}
-                required
-                className="h-9 text-xs"
-              />
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-foreground">
-                  Start Date <span className="text-destructive">*</span>
-                </label>
-                <Input
-                  name="startDate"
-                  type="date"
-                  value={formData.startDate}
-                  onChange={handleChange}
-                  required
-                  className="h-9 text-xs"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-foreground">
-                  End Date
-                </label>
-                <Input
-                  name="endDate"
-                  type="date"
-                  value={formData.endDate}
-                  onChange={handleChange}
-                  className="h-9 text-xs"
-                />
-              </div>
-            </div>
-
-            {/* Instructor Assignment Selector */}
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-foreground">
-                Assigned Faculty / Instructor
-              </label>
-              <select
-                name="instructorId"
-                value={formData.instructorId}
-                onChange={handleChange}
-                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-xs"
-              >
-                <option value="">-- No Instructor Assigned (Assign Later) --</option>
-                {employees.map((emp) => (
-                  <option key={emp.id} value={emp.id}>
-                    {emp.employeeCode} — {emp.fullName} ({emp.jobTitle})
-                  </option>
-                ))}
-              </select>
-              <p className="text-[11px] text-muted-foreground">
-                Optional. Can also be assigned or changed later from the cohort dossier.
-              </p>
-            </div>
-          </CardContent>
-
-          <CardFooter className="flex justify-end gap-3 border-t border-border p-4">
-            <Link href="/batches">
-              <Button variant="outline" type="button" disabled={isLoading} className="h-9 text-xs">
-                Cancel
-              </Button>
-            </Link>
-            <Button
-              type="submit"
-              className="bg-seg-orange text-white hover:bg-seg-orange/90 h-9 text-xs shadow-xs"
-              disabled={isLoading || courses.length === 0}
-            >
-              <Save className="mr-1.5 h-3.5 w-3.5" />
-              {isLoading ? 'Scheduling Cohort...' : 'Schedule Batch'}
-            </Button>
-          </CardFooter>
-        </Card>
-      </form>
-    </div>
-  );
-}
-
-export default function CreateBatchPage() {
-  return (
-    <AppShell requiredPermission="batches:create">
-      <Suspense
-        fallback={
-          <div className="flex min-h-[40vh] items-center justify-center">
-            <div className="h-8 w-8 animate-spin rounded-full border-4 border-seg-orange border-t-transparent" />
+    <AppShell allowedRoles={['ADMIN', 'FOUNDER_SUPER_ADMIN']}>
+      <div className="space-y-6 max-w-4xl mx-auto">
+        <div className="flex items-center justify-between">
+          <div>
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight">Create Batch &amp; Day-Wise Course Plan</h1>
+            <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
+              Configure batch details and manually define the day-wise syllabus.
+            </p>
           </div>
-        }
-      >
-        <CreateBatchForm />
-      </Suspense>
+          <Link href="/courses">
+            <Button variant="outline" size="sm" className="text-xs">
+              <ArrowLeft className="h-3.5 w-3.5 mr-1.5" /> Back
+            </Button>
+          </Link>
+        </div>
+
+        {error && (
+          <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive flex gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0" /><span>{error}</span>
+          </div>
+        )}
+        {success && (
+          <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-700 flex gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0" /><span>{success}</span>
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="space-y-6">
+          <Card>
+            <CardHeader><CardTitle className="text-sm">Batch Details</CardTitle></CardHeader>
+            <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div>
+                <label className="text-[11px] font-medium block mb-1">Course *</label>
+                <select value={courseId} onChange={(e) => setCourseId(e.target.value)} className="h-9 w-full rounded-md border bg-background px-3" required>
+                  {courses.map((c) => <option key={c.id} value={c.id}>{c.title} ({c.code})</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="text-[11px] font-medium block mb-1">Batch Code *</label>
+                <Input placeholder="e.g. FSW-2026-A" value={batchCode} onChange={(e) => setBatchCode(e.target.value)} required />
+              </div>
+              <div>
+                <label className="text-[11px] font-medium block mb-1">Batch Name *</label>
+                <Input placeholder="e.g. Alpha Morning" value={name} onChange={(e) => setName(e.target.value)} required />
+              </div>
+              <div>
+                <label className="text-[11px] font-medium block mb-1">Capacity *</label>
+                <Input type="number" min={1} max={500} value={capacity} onChange={(e) => setCapacity(Number(e.target.value))} required />
+              </div>
+              <div>
+                <label className="text-[11px] font-medium block mb-1">Start Date *</label>
+                <Input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} required />
+              </div>
+              <div>
+                <label className="text-[11px] font-medium block mb-1">End Date</label>
+                <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
+              </div>
+              <div>
+                <label className="text-[11px] font-medium block mb-1">Course Plan Duration</label>
+                <select
+                  value={durationPreset}
+                  onChange={(e) => setDurationPreset(e.target.value as '45' | '60' | 'custom')}
+                  className="h-9 w-full rounded-md border bg-background px-3"
+                >
+                  <option value="45">45 Days</option>
+                  <option value="60">60 Days</option>
+                  <option value="custom">Custom Duration</option>
+                </select>
+              </div>
+              {durationPreset === 'custom' && (
+                <div>
+                  <label className="text-[11px] font-medium block mb-1">Custom Days</label>
+                  <Input type="number" min={1} max={365} value={customDays} onChange={(e) => setCustomDays(Number(e.target.value))} />
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between">
+              <CardTitle className="text-sm">Day-Wise Course Plan ({planDays.length}/{maxDurationDays} days)</CardTitle>
+              <Button type="button" size="sm" variant="outline" onClick={handleAddDay} className="text-xs h-8">
+                <Plus className="h-3.5 w-3.5 mr-1" /> Add Day
+              </Button>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {planDays.map((day) => (
+                <div key={day.dayNumber} className="rounded-lg border p-3 text-xs space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-seg-plum">Day {day.dayNumber}</span>
+                    {planDays.length > 1 && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 px-2 text-destructive"
+                        onClick={() => handleRemoveDay(day.dayNumber)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <Input
+                      placeholder={`Day ${day.dayNumber} Topic *`}
+                      value={day.topic}
+                      onChange={(e) => updateDay(day.dayNumber, 'topic', e.target.value)}
+                      required
+                    />
+                    <Input
+                      placeholder="Module / Chapter (optional)"
+                      value={day.moduleName || ''}
+                      onChange={(e) => updateDay(day.dayNumber, 'moduleName', e.target.value)}
+                    />
+                    <Input
+                      className="sm:col-span-2"
+                      placeholder="Learning objectives / description (optional)"
+                      value={day.description || ''}
+                      onChange={(e) => updateDay(day.dayNumber, 'description', e.target.value)}
+                    />
+                  </div>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+
+          <div className="flex justify-end">
+            <Button type="submit" disabled={isSaving} className="bg-seg-plum text-white text-xs">
+              {isSaving ? 'Creating Batch...' : 'Create Batch & Course Plan'}
+            </Button>
+          </div>
+        </form>
+      </div>
     </AppShell>
   );
 }

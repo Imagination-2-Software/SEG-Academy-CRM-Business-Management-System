@@ -138,6 +138,14 @@ export class GlobalExceptionFilter implements ExceptionFilter {
           error: 'Not Found',
         };
       }
+      case 'P2000': {
+        // Value too long for column
+        return {
+          statusCode: HttpStatus.BAD_REQUEST,
+          message: 'One or more input values exceed the maximum allowed length.',
+          error: 'Bad Request',
+        };
+      }
       case 'P2003': {
         // Foreign key constraint failure
         return {

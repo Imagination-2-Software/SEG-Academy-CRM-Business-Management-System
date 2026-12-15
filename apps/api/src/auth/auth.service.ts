@@ -8,11 +8,12 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { PasswordService } from './password.service';
 import { TokenService, JwtPayload } from './token.service';
-import { LoginDto } from './dto/auth.dto';
+import { LoginDto, LoginPortalRole } from './dto/auth.dto';
 import { SetupFounderDto } from './dto/setup-founder.dto';
 import { AuditService } from '../audit/audit.service';
 import { TokenStorageService } from './token-storage.service';
 import { InviteStudentDto, ActivateStudentDto } from './dto/student-invitation.dto';
+import { ActivateEmployeeDto } from './dto/employee-activation.dto';
 
 export interface AuthTokens {
   accessToken: string;
@@ -36,7 +37,84 @@ export interface AuthResponse {
     employmentType?: string;
   };
   tokens: AuthTokens;
+  redirectUrl?: string;
 }
+
+export const PORTAL_ALLOWED_ROLES: Record<LoginPortalRole, readonly string[]> = {
+  [LoginPortalRole.ADMIN_FOUNDER]: ['FOUNDER_SUPER_ADMIN', 'ADMIN'],
+  [LoginPortalRole.HR_MANAGER]: ['HR_MANAGER'],
+  [LoginPortalRole.FINANCE_MANAGER]: ['FINANCE_MANAGER'],
+  [LoginPortalRole.EMPLOYEE]: [
+    'EMPLOYEE',
+    'EMPLOYEE_INTERN',
+    'TRAINER_FACULTY',
+    'TEAM_LEADER',
+  ],
+  [LoginPortalRole.STUDENT]: ['STUDENT'],
+  [LoginPortalRole.FACULTY_ACADEMIC]: ['TRAINER_FACULTY'],
+};
+
+const PORTAL_DEFAULT_REDIRECTS: Record<LoginPortalRole, string> = {
+  [LoginPortalRole.ADMIN_FOUNDER]: '/dashboard',
+  [LoginPortalRole.HR_MANAGER]: '/hr/dashboard',
+  [LoginPortalRole.FINANCE_MANAGER]: '/finance/dashboard',
+  [LoginPortalRole.EMPLOYEE]: '/employee/dashboard',
+  [LoginPortalRole.STUDENT]: '/student/dashboard',
+  [LoginPortalRole.FACULTY_ACADEMIC]: '/academics/timetable',
+};
+
+const PORTAL_ALLOWED_REDIRECT_PREFIXES: Record<LoginPortalRole, readonly string[]> = {
+  [LoginPortalRole.ADMIN_FOUNDER]: [
+    '/dashboard',
+    '/users',
+    '/audit-logs',
+    '/reports',
+    '/students',
+    '/courses',
+    '/batches',
+    '/enrolments',
+    '/invoices',
+    '/payments',
+    '/refunds',
+    '/credit-notes',
+    '/employees',
+    '/departments',
+    '/teams',
+    '/tasks',
+    '/documents',
+    '/academics',
+    '/hr',
+    '/finance',
+    '/notifications',
+    '/profile',
+  ],
+  [LoginPortalRole.HR_MANAGER]: [
+    '/hr',
+    '/employees',
+    '/departments',
+    '/teams',
+    '/notifications',
+    '/profile',
+  ],
+  [LoginPortalRole.FINANCE_MANAGER]: [
+    '/finance',
+    '/invoices',
+    '/payments',
+    '/refunds',
+    '/credit-notes',
+    '/reports',
+    '/notifications',
+    '/profile',
+  ],
+  [LoginPortalRole.EMPLOYEE]: [
+    '/employee',
+    '/tasks',
+    '/notifications',
+    '/profile',
+  ],
+  [LoginPortalRole.STUDENT]: ['/student', '/notifications', '/profile'],
+  [LoginPortalRole.FACULTY_ACADEMIC]: ['/academics', '/notifications', '/profile'],
+};
 
 @Injectable()
 export class AuthService {
@@ -51,7 +129,108 @@ export class AuthService {
   ) {}
 
   /**
+   * Sanitizes a requested redirect target to prevent open-redirect vulnerabilities.
+   * Only allows safe internal relative paths starting with '/'.
+   */
+  sanitizeRedirect(target?: string): string | null {
+    if (!target || typeof target !== 'string') return null;
+    const trimmed = target.trim();
+    if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.startsWith('/\\')) {
+      return null;
+    }
+    if (/[\x00-\x1F\x7F\\:\s]/.test(trimmed)) {
+      return null;
+    }
+    return trimmed;
+  }
+
+  /**
+   * Checks whether an authenticated user's database role authorizes access to a given path.
+   */
+  isRedirectPermittedForRole(roleCode: string, path: string): boolean {
+    if (roleCode === 'FOUNDER_SUPER_ADMIN') return true;
+    if (roleCode === 'STUDENT') return path.startsWith('/student');
+    if (roleCode === 'HR_MANAGER') {
+      return (
+        path.startsWith('/hr') ||
+        path.startsWith('/employees') ||
+        path.startsWith('/departments')
+      );
+    }
+    if (roleCode === 'FINANCE_MANAGER') {
+      return (
+        path.startsWith('/finance') ||
+        path.startsWith('/invoices') ||
+        path.startsWith('/payments') ||
+        path.startsWith('/refunds') ||
+        path.startsWith('/credit-notes') ||
+        path.startsWith('/reports')
+      );
+    }
+    if (roleCode === 'TRAINER_FACULTY') {
+      return path.startsWith('/academics') || path.startsWith('/employee');
+    }
+    if (['EMPLOYEE', 'EMPLOYEE_INTERN', 'TEAM_LEADER'].includes(roleCode)) {
+      return path.startsWith('/employee') || path.startsWith('/tasks');
+    }
+    if (roleCode === 'ADMIN') {
+      return !path.startsWith('/student') && !path.startsWith('/employee');
+    }
+    return false;
+  }
+
+  /**
+   * Checks whether a requested redirect path stays strictly within the requested portal scope.
+   */
+  isRedirectPermittedForPortal(loginAs: LoginPortalRole, path: string): boolean {
+    const prefixes = PORTAL_ALLOWED_REDIRECT_PREFIXES[loginAs] || [];
+    return prefixes.some((prefix) => path === prefix || path.startsWith(`${prefix}/`) || path.startsWith(`${prefix}?`));
+  }
+
+  /**
+   * Computes an authoritative, role- and portal-verified redirect destination after login.
+   */
+  resolveAuthorizedRedirect(
+    roleCode: string,
+    loginAs?: LoginPortalRole,
+    rawRedirect?: string,
+  ): string {
+    if (loginAs !== undefined) {
+      const allowedRoles = PORTAL_ALLOWED_ROLES[loginAs] || [];
+      if (!allowedRoles.includes(roleCode)) {
+        throw new ForbiddenException(
+          'Your account role is not authorized for the selected portal. Please choose your assigned portal.',
+        );
+      }
+    }
+
+    const safeRedirect = this.sanitizeRedirect(rawRedirect);
+
+    if (
+      safeRedirect &&
+      this.isRedirectPermittedForRole(roleCode, safeRedirect) &&
+      (!loginAs || this.isRedirectPermittedForPortal(loginAs, safeRedirect))
+    ) {
+      return safeRedirect;
+    }
+
+    if (loginAs && PORTAL_DEFAULT_REDIRECTS[loginAs]) {
+      return PORTAL_DEFAULT_REDIRECTS[loginAs];
+    }
+
+    if (roleCode === 'STUDENT') return '/student/dashboard';
+    if (roleCode === 'HR_MANAGER') return '/hr/dashboard';
+    if (roleCode === 'FINANCE_MANAGER') return '/finance/dashboard';
+    if (roleCode === 'TRAINER_FACULTY') return '/academics/timetable';
+    if (['EMPLOYEE', 'EMPLOYEE_INTERN', 'TEAM_LEADER'].includes(roleCode)) {
+      return '/employee/dashboard';
+    }
+    return '/dashboard';
+  }
+
+  /**
    * Authenticates user with email and password.
+   * Verifies optional Login As portal context strictly against database role.
    * Throws generic UnauthorizedException without disclosing whether email or password was wrong.
    */
   async login(
@@ -66,10 +245,13 @@ export class AuthService {
       include: {
         role: true,
         employee: {
-          select: { id: true, employmentType: true },
+          select: { id: true, employmentType: true, approvalStatus: true },
+        },
+        student: {
+          select: { id: true, approvalStatus: true },
         },
       },
-    });
+    }) as any;
 
     // If user not found, perform dummy hash verification to prevent timing side-channel attacks
     if (!user) {
@@ -80,9 +262,32 @@ export class AuthService {
       throw new UnauthorizedException('Invalid email or password.');
     }
 
-    // Verify account status
+    // Verify account status (blocks INVITED, PENDING_APPROVAL, REJECTED, SUSPENDED, INACTIVE)
     if (user.status !== 'ACTIVE') {
       this.logger.warn(`Login rejected: User ${user.id} account status is ${user.status}.`);
+      throw new UnauthorizedException('Invalid email or password.');
+    }
+
+    // Defense-in-depth: Block internal employees whose onboarding has not been approved
+    if (
+      user.employee &&
+      user.employee.approvalStatus !== undefined &&
+      user.employee.approvalStatus !== 'APPROVED'
+    ) {
+      this.logger.warn(
+        `Login rejected: Employee ${user.employee.id} approval status is ${user.employee.approvalStatus}.`,
+      );
+      throw new UnauthorizedException('Invalid email or password.');
+    }
+
+    if (
+      user.student &&
+      user.student.approvalStatus !== undefined &&
+      user.student.approvalStatus !== 'APPROVED'
+    ) {
+      this.logger.warn(
+        `Login rejected: Student ${user.student.id} approval status is ${user.student.approvalStatus}.`,
+      );
       throw new UnauthorizedException('Invalid email or password.');
     }
 
@@ -95,6 +300,32 @@ export class AuthService {
     if (!isPasswordValid) {
       this.logger.warn(`Failed login attempt for user ${user.id}.`);
       throw new UnauthorizedException('Invalid email or password.');
+    }
+
+    // Verify selected Login As portal context against authoritative database role
+    // Executed strictly AFTER password verification to avoid role enumeration side-channels
+    if (dto.loginAs !== undefined) {
+      const allowedRoles = PORTAL_ALLOWED_ROLES[dto.loginAs] || [];
+      if (!allowedRoles.includes(user.role.code)) {
+        this.logger.warn(
+          `Portal role mismatch for user ${user.id} (DB role: ${user.role.code}, requested Login As: ${dto.loginAs}).`,
+        );
+        await this.auditService.log({
+          actorUserId: user.id,
+          action: 'LOGIN_PORTAL_ROLE_MISMATCH',
+          resource: 'auth',
+          resourceId: user.id,
+          payload: {
+            databaseRole: user.role.code,
+            requestedPortal: dto.loginAs,
+          },
+          ipAddress: metadata?.ipAddress,
+          userAgent: metadata?.userAgent,
+        });
+        throw new ForbiddenException(
+          'Your account role is not authorized for the selected portal. Please choose your assigned portal.',
+        );
+      }
     }
 
     // Update lastLoginAt
@@ -144,6 +375,12 @@ export class AuthService {
       },
     });
 
+    const redirectUrl = this.resolveAuthorizedRedirect(
+      user.role.code,
+      dto.loginAs,
+      dto.redirect,
+    );
+
     return {
       user: {
         id: user.id,
@@ -164,6 +401,7 @@ export class AuthService {
         tokenType: 'Bearer',
         expiresIn: this.tokenService.getAccessTokenTtlSeconds(),
       },
+      redirectUrl,
     };
   }
 
@@ -759,6 +997,271 @@ export class AuthService {
         tokenType: 'Bearer',
         expiresIn: this.tokenService.getAccessTokenTtlSeconds(),
       },
+    };
+  }
+
+  /**
+   * Activates an invited employee account using a cryptographically random, single-use,
+   * expiring invitation token stored as a SHA-256 hash in PostgreSQL.
+   * Sets password via Argon2id and transitions status to PENDING_APPROVAL until Founder/Admin approves.
+   */
+  async activateEmployee(
+    dto: ActivateEmployeeDto,
+    metadata?: { userAgent?: string; ipAddress?: string },
+  ): Promise<{
+    success: boolean;
+    status: string;
+    approvalStatus: string;
+    message: string;
+  }> {
+    const rawToken = dto.token?.trim();
+    if (!rawToken) {
+      throw new UnauthorizedException('Invitation token is required.');
+    }
+
+    const tokenHash = this.passwordService.hashToken(rawToken);
+    const passwordHash = await this.passwordService.hashPassword(dto.password);
+    const now = new Date();
+
+    const activated = await this.prisma.$transaction(async (tx) => {
+      const tokenRecord = await tx.employeeInvitationToken.findUnique({
+        where: { tokenHash },
+        include: {
+          employee: true,
+          user: true,
+        },
+      });
+
+      if (
+        !tokenRecord ||
+        tokenRecord.usedAt !== null ||
+        tokenRecord.revokedAt !== null ||
+        tokenRecord.expiresAt.getTime() <= now.getTime()
+      ) {
+        throw new UnauthorizedException(
+          'Invalid, expired, or already-used invitation token. Please ask HR or an Administrator to resend an invitation.',
+        );
+      }
+
+      if (
+        tokenRecord.employee.approvalStatus === 'REJECTED' ||
+        tokenRecord.user.status === 'REJECTED' ||
+        tokenRecord.user.status === 'SUSPENDED'
+      ) {
+        throw new ForbiddenException(
+          'This employee account is not eligible for activation.',
+        );
+      }
+
+      // Atomic conditional update guarantees single-use consumption even under concurrent requests
+      const claimResult = await tx.employeeInvitationToken.updateMany({
+        where: {
+          id: tokenRecord.id,
+          usedAt: null,
+          revokedAt: null,
+          expiresAt: { gt: now },
+        },
+        data: {
+          usedAt: now,
+        },
+      });
+
+      if (claimResult.count !== 1) {
+        throw new UnauthorizedException(
+          'Invitation token has already been used or expired.',
+        );
+      }
+
+      await tx.employeeInvitationToken.updateMany({
+        where: {
+          employeeId: tokenRecord.employeeId,
+          id: { not: tokenRecord.id },
+          usedAt: null,
+          revokedAt: null,
+        },
+        data: {
+          revokedAt: now,
+        },
+      });
+
+      const isAlreadyApproved = tokenRecord.employee.approvalStatus === 'APPROVED';
+      const targetUserStatus = isAlreadyApproved ? 'ACTIVE' : 'PENDING_APPROVAL';
+      const targetApprovalStatus = isAlreadyApproved ? 'APPROVED' : 'PENDING_APPROVAL';
+
+      await tx.user.update({
+        where: { id: tokenRecord.userId },
+        data: {
+          passwordHash,
+          status: targetUserStatus,
+        },
+      });
+
+      await tx.profileEmployee.update({
+        where: { id: tokenRecord.employeeId },
+        data: {
+          activatedAt: now,
+          approvalStatus: targetApprovalStatus,
+        },
+      });
+
+      await tx.refreshToken.updateMany({
+        where: { userId: tokenRecord.userId, isRevoked: false },
+        data: { isRevoked: true },
+      });
+
+      return {
+        userId: tokenRecord.userId,
+        employeeId: tokenRecord.employeeId,
+        employeeCode: tokenRecord.employee.employeeCode,
+        email: tokenRecord.user.email,
+        targetUserStatus,
+        targetApprovalStatus,
+      };
+    });
+
+    await this.auditService.log({
+      actorUserId: activated.userId,
+      action: 'EMPLOYEE_ACCOUNT_ACTIVATED',
+      resource: 'employees',
+      resourceId: activated.employeeId,
+      payload: {
+        employeeCode: activated.employeeCode,
+        email: activated.email,
+        status: activated.targetUserStatus,
+        approvalStatus: activated.targetApprovalStatus,
+        activatedAt: now.toISOString(),
+      },
+      ipAddress: metadata?.ipAddress,
+      userAgent: metadata?.userAgent,
+    });
+
+    return {
+      success: true,
+      status: activated.targetUserStatus,
+      approvalStatus: activated.targetApprovalStatus,
+      message:
+        activated.targetApprovalStatus === 'APPROVED'
+          ? 'Password set and employee account activated. You can now sign in.'
+          : 'Password set and employee account activated. Your account is now pending Founder/Admin approval before you can sign in.',
+    };
+  }
+
+  async activateStudentAccount(
+    dto: ActivateEmployeeDto,
+    metadata?: { ipAddress?: string; userAgent?: string },
+  ): Promise<{
+    success: boolean;
+    status: string;
+    approvalStatus: string;
+    message: string;
+  }> {
+    const rawToken = dto.token?.trim();
+    if (!rawToken) {
+      throw new UnauthorizedException('Activation token is required.');
+    }
+
+    const tokenHash = this.passwordService.hashToken(rawToken);
+    const passwordHash = await this.passwordService.hashPassword(dto.password);
+    const now = new Date();
+
+    const activated = await this.prisma.$transaction(async (tx) => {
+      const tokenRecord = await tx.studentInvitationToken.findUnique({
+        where: { tokenHash },
+        include: {
+          student: true,
+          user: true,
+        },
+      });
+
+      if (
+        !tokenRecord ||
+        tokenRecord.usedAt !== null ||
+        tokenRecord.revokedAt !== null ||
+        tokenRecord.expiresAt <= now
+      ) {
+        throw new UnauthorizedException('Invalid, expired, or already-used activation token.');
+      }
+
+      if (
+        tokenRecord.student.approvalStatus !== 'APPROVED' ||
+        tokenRecord.user.status === 'REJECTED' ||
+        tokenRecord.user.status === 'SUSPENDED'
+      ) {
+        throw new ForbiddenException(
+          'Your student account is not approved or is ineligible for activation.',
+        );
+      }
+
+      const claimed = await tx.studentInvitationToken.updateMany({
+        where: {
+          id: tokenRecord.id,
+          usedAt: null,
+          revokedAt: null,
+          expiresAt: { gt: now },
+        },
+        data: { usedAt: now },
+      });
+
+      if (claimed.count !== 1) {
+        throw new UnauthorizedException('Invalid, expired, or already-used activation token.');
+      }
+
+      await tx.studentInvitationToken.updateMany({
+        where: {
+          studentId: tokenRecord.studentId,
+          id: { not: tokenRecord.id },
+          usedAt: null,
+          revokedAt: null,
+        },
+        data: { revokedAt: now },
+      });
+
+      await tx.user.update({
+        where: { id: tokenRecord.userId },
+        data: {
+          passwordHash,
+          status: 'ACTIVE',
+        },
+      });
+
+      await tx.profileStudent.update({
+        where: { id: tokenRecord.studentId },
+        data: {
+          activatedAt: now,
+        },
+      });
+
+      await tx.refreshToken.updateMany({
+        where: { userId: tokenRecord.userId, isRevoked: false },
+        data: { isRevoked: true },
+      });
+
+      return {
+        userId: tokenRecord.userId,
+        studentId: tokenRecord.studentId,
+        studentCode: tokenRecord.student.studentCode,
+      };
+    });
+
+    await this.auditService.log({
+      actorUserId: activated.userId,
+      action: 'STUDENT_ACCOUNT_ACTIVATED',
+      resource: 'ProfileStudent',
+      resourceId: activated.studentId,
+      payload: {
+        studentCode: activated.studentCode,
+        status: 'ACTIVE',
+        activatedAt: now.toISOString(),
+      },
+      ipAddress: metadata?.ipAddress,
+      userAgent: metadata?.userAgent,
+    });
+
+    return {
+      success: true,
+      status: 'ACTIVE',
+      approvalStatus: 'APPROVED',
+      message: 'Your student account is now active. You may sign in with your email and password.',
     };
   }
 }

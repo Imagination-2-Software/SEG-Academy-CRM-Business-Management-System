@@ -52,7 +52,7 @@ export default function DepartmentsPage() {
 
   return (
     <AppShell
-      allowedRoles={['FOUNDER_SUPER_ADMIN', 'ADMIN']}
+      allowedRoles={['FOUNDER_SUPER_ADMIN', 'ADMIN', 'HR_MANAGER']}
       requiredPermission="users:read"
     >
       <div className="space-y-6 max-w-7xl mx-auto">

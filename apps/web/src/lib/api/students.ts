@@ -19,6 +19,19 @@ export interface StudentSummary {
   guardianName?: string | null;
   guardianPhone?: string | null;
   guardianEmail?: string | null;
+  approvalStatus?: 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED';
+  approvedById?: string | null;
+  approvedBy?: { id: string; fullName: string; email: string } | null;
+  approvedAt?: string | null;
+  rejectionReason?: string | null;
+  invitedAt?: string | null;
+  activatedAt?: string | null;
+  user?: { id: string; status: string } | null;
+  invitation?: {
+    expiresAt: string;
+    invitationToken?: string;
+    activationPath?: string;
+  };
   createdAt: string;
   updatedAt: string;
   enrolments?: any[];
@@ -48,6 +61,7 @@ export interface QueryStudentsParams {
   limit?: number;
   search?: string;
   status?: string;
+  approvalStatus?: 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED';
   courseId?: string;
 }
 
@@ -68,6 +82,8 @@ export interface CreateStudentPayload {
   guardianName?: string;
   guardianPhone?: string;
   guardianEmail?: string;
+  courseId?: string;
+  batchId?: string;
 }
 
 export interface UpdateStudentPayload {
@@ -86,6 +102,8 @@ export interface UpdateStudentPayload {
   guardianName?: string;
   guardianPhone?: string;
   guardianEmail?: string;
+  courseId?: string;
+  batchId?: string;
 }
 
 export const studentsService = {
@@ -258,5 +276,37 @@ export const studentsService = {
     const mimeType = res.headers.get('content-type') || 'application/octet-stream';
     const blob = await res.blob();
     return { blob, mimeType };
+  },
+
+  async approveStudent(studentId: string, notes?: string): Promise<StudentSummary> {
+    const res = await apiClient.post<StudentSummary>(`/students/${studentId}/approve`, { notes });
+    if (res.success && res.data) {
+      return res.data;
+    }
+    throw new Error(res.message || 'Failed to approve student.');
+  },
+
+  async rejectStudent(studentId: string, reason: string): Promise<StudentSummary> {
+    const res = await apiClient.post<StudentSummary>(`/students/${studentId}/reject`, { reason });
+    if (res.success && res.data) {
+      return res.data;
+    }
+    throw new Error(res.message || 'Failed to reject student.');
+  },
+
+  async resendStudentInvitation(studentId: string): Promise<{
+    success: boolean;
+    studentId: string;
+    email: string;
+    expiresAt: string;
+    message: string;
+    invitationToken?: string;
+    activationPath?: string;
+  }> {
+    const res = await apiClient.post<any>(`/students/${studentId}/resend-invitation`, {});
+    if (res.success && res.data) {
+      return res.data;
+    }
+    throw new Error(res.message || 'Failed to resend student activation link.');
   },
 };

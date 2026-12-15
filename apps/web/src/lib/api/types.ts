@@ -10,6 +10,8 @@ export interface AuthUserInfo {
   fullName: string;
   role: UserRoleInfo;
   employeeId?: string;
+  employmentType?: string;
+  studentId?: string;
   permissions?: string[];
 }
 
@@ -23,6 +25,7 @@ export interface AuthTokens {
 export interface AuthResponseData {
   user: AuthUserInfo;
   tokens: AuthTokens;
+  redirectUrl?: string;
 }
 
 export interface StandardApiResponse<T = any> {

@@ -302,7 +302,7 @@ export default function TasksDashboardPage() {
                               </span>
                             </div>
                             <p className="text-[11px] text-muted-foreground italic truncate max-w-md">
-                              "{latestSub?.notes || 'Deliverable uploaded for review'}"
+                              &ldquo;{latestSub?.notes || 'Deliverable uploaded for review'}&rdquo;
                             </p>
                             <div className="text-[10px] text-muted-foreground">
                               Submitted by <span className="font-medium text-foreground">{latestSub?.submittedByName}</span> on {formatTaskDate(latestSub?.submissionDate)}

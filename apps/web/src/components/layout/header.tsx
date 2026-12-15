@@ -97,25 +97,35 @@ export function Header({ onMobileMenuToggle, isMobileMenuOpen }: HeaderProps) {
               <Menu className="h-5 w-5" />
             )}
           </button>
-          <Link href="/dashboard">
+          <Link href={user?.role?.code === 'TRAINER_FACULTY' ? '/academics/timetable' : '/dashboard'}>
             <SegLogo size={28} showText={false} />
           </Link>
         </div>
 
         {/* Desktop Breadcrumb Navigation */}
         <div className="hidden md:flex items-center gap-2 text-xs font-medium text-muted-foreground">
-          <Link href="/dashboard" className="hover:text-foreground transition-colors">
+          <Link
+            href={user?.role?.code === 'TRAINER_FACULTY' ? '/academics/timetable' : '/dashboard'}
+            className="hover:text-foreground transition-colors"
+          >
             CRM
           </Link>
           <ChevronRight className="h-3 w-3 text-muted-foreground/60" />
-          <span className="text-foreground font-semibold">{breadcrumbTitle}</span>
-          {pathSegments.length > 1 && (
+          {pathSegments.length > 1 ? (
             <>
+              <Link
+                href={`/${pathSegments[0]}`}
+                className="hover:text-foreground transition-colors"
+              >
+                {breadcrumbTitle}
+              </Link>
               <ChevronRight className="h-3 w-3 text-muted-foreground/60" />
               <span className="text-seg-plum font-semibold uppercase tracking-wider text-[11px]">
-                {pathSegments[1].replace('-', ' ')}
+                {pathSegments[1].replace(/-/g, ' ')}
               </span>
             </>
+          ) : (
+            <span className="text-foreground font-semibold">{breadcrumbTitle}</span>
           )}
         </div>
 
@@ -145,12 +155,6 @@ export function Header({ onMobileMenuToggle, isMobileMenuOpen }: HeaderProps) {
           >
             <Search className="h-4 w-4" />
           </button>
-
-          {/* Environment Status Badge */}
-          <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-seg-plum/20 bg-seg-plum-subtle px-2.5 py-0.5 text-[11px] font-semibold text-seg-plum">
-            <span className="h-1.5 w-1.5 rounded-full bg-seg-orange animate-pulse" />
-            Production Sync
-          </span>
 
           {/* Notifications Bell Trigger & Popover */}
           <div className="relative">

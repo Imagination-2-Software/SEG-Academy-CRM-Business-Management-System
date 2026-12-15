@@ -209,7 +209,7 @@ export default function NotificationsCenterPage() {
           ) : filteredNotifications.length === 0 ? (
             <div className="rounded-xl border border-border bg-card p-12 text-center shadow-2xs space-y-2">
               <CheckCheck className="mx-auto h-8 w-8 text-muted-foreground/40" />
-              <h3 className="text-sm font-semibold text-foreground">You're All Caught Up</h3>
+              <h3 className="text-sm font-semibold text-foreground">You&apos;re All Caught Up</h3>
               <p className="text-xs text-muted-foreground">
                 No notifications match your current filter selection.
               </p>

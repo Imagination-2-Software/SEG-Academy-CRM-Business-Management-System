@@ -48,8 +48,11 @@ export function ProtectedRoute({
     return null;
   }
 
-  // Check role authorization
-  if (allowedRoles && allowedRoles.length > 0 && !hasRole(allowedRoles)) {
+  const isSuperAdmin =
+    user?.role?.code === 'FOUNDER_SUPER_ADMIN' || user?.role?.code === 'ADMIN';
+
+  // Check role authorization (ADMIN & FOUNDER_SUPER_ADMIN have universal access)
+  if (!isSuperAdmin && allowedRoles && allowedRoles.length > 0 && !hasRole(allowedRoles)) {
     return (
       <div className="flex min-h-[60vh] flex-col items-center justify-center p-6 text-center">
         <div className="max-w-md space-y-4">
@@ -76,7 +79,21 @@ export function ProtectedRoute({
             have authorization to access this area.
           </p>
           <button
-            onClick={() => router.push('/dashboard')}
+            onClick={() => {
+              if (user?.role?.code === 'STUDENT') {
+                router.push('/student/dashboard');
+              } else if (user?.role?.code === 'HR_MANAGER') {
+                router.push('/hr/dashboard');
+              } else if (user?.role?.code === 'FINANCE_MANAGER') {
+                router.push('/finance/dashboard');
+              } else if (user?.role?.code === 'TRAINER_FACULTY') {
+                router.push('/faculty/dashboard');
+              } else if (['EMPLOYEE', 'EMPLOYEE_INTERN', 'TEAM_LEADER'].includes(user?.role?.code || '')) {
+                router.push('/employee/dashboard');
+              } else {
+                router.push('/dashboard');
+              }
+            }}
             className="inline-flex h-9 items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground shadow hover:bg-seg-plum-hover"
           >
             Return to Dashboard

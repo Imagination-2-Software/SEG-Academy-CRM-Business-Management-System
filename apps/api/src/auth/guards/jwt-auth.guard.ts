@@ -73,7 +73,7 @@ export class JwtAuthGuard implements CanActivate {
           },
         },
         employee: {
-          select: { id: true, employmentType: true },
+          select: { id: true, employmentType: true, approvalStatus: true },
         },
       },
     });
@@ -88,6 +88,17 @@ export class JwtAuthGuard implements CanActivate {
         `JwtAuthGuard: User ${userRecord.id} account is currently ${userRecord.status}.`,
       );
       throw new UnauthorizedException('User account is inactive or suspended.');
+    }
+
+    if (
+      userRecord.employee &&
+      userRecord.employee.approvalStatus !== undefined &&
+      userRecord.employee.approvalStatus !== 'APPROVED'
+    ) {
+      this.logger.warn(
+        `JwtAuthGuard: Employee ${userRecord.employee.id} approval status is ${userRecord.employee.approvalStatus}.`,
+      );
+      throw new UnauthorizedException('Employee account is pending approval or rejected.');
     }
 
     // Check if user is linked to a student record

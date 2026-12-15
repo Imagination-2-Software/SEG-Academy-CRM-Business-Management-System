@@ -14,6 +14,7 @@ import {
   formatDate,
   getEmploymentTypeBadge,
   getAccountStatusBadge,
+  getApprovalStatusBadge,
 } from '@/lib/api/organization';
 import { useAuth } from '@/lib/auth';
 import {
@@ -39,6 +40,7 @@ export default function EmployeesPage() {
   const [deptFilter, setDeptFilter] = useState('ALL');
   const [typeFilter, setTypeFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [approvalFilter, setApprovalFilter] = useState('ALL');
   const [isLoading, setIsLoading] = useState(true);
 
   const fetchEmployees = async () => {
@@ -50,6 +52,7 @@ export default function EmployeesPage() {
           departmentId: deptFilter,
           employmentType: typeFilter,
           status: statusFilter,
+          approvalStatus: approvalFilter,
         }),
         organizationService.getDepartments(),
       ]);
@@ -64,7 +67,7 @@ export default function EmployeesPage() {
 
   useEffect(() => {
     fetchEmployees();
-  }, [deptFilter, typeFilter, statusFilter]);
+  }, [deptFilter, typeFilter, statusFilter, approvalFilter]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -72,7 +75,7 @@ export default function EmployeesPage() {
   };
 
   return (
-    <AppShell allowedRoles={['FOUNDER_SUPER_ADMIN', 'ADMIN']} requiredPermission="users:read">
+    <AppShell allowedRoles={['FOUNDER_SUPER_ADMIN', 'ADMIN', 'HR_MANAGER']}>
       <div className="space-y-6 max-w-7xl mx-auto">
         {/* Navigation Tabs */}
         <OrgNav />
@@ -93,7 +96,7 @@ export default function EmployeesPage() {
             </p>
           </div>
 
-          {(hasRole(['FOUNDER_SUPER_ADMIN', 'ADMIN']) || hasPermission('users:create')) && (
+          {(hasRole(['FOUNDER_SUPER_ADMIN', 'ADMIN', 'HR_MANAGER']) || hasPermission('users:create')) && (
             <Link href="/employees/create">
               <Button size="sm" className="bg-seg-plum text-white hover:bg-seg-plum-hover shadow-xs">
                 <Plus className="mr-1.5 h-3.5 w-3.5" />
@@ -154,18 +157,38 @@ export default function EmployeesPage() {
               onChange={(e) => setStatusFilter(e.target.value)}
               className="h-8 rounded-md border border-input bg-background px-2.5 text-xs font-medium text-foreground shadow-sm focus:outline-none focus:ring-1 focus:ring-ring"
             >
-              <option value="ALL">All Statuses</option>
-              <option value="ACTIVE">Active</option>
+              <option value="ALL">All Account Statuses</option>
               <option value="INVITED">Invited</option>
+              <option value="PENDING_APPROVAL">Pending Approval</option>
+              <option value="ACTIVE">Active</option>
+              <option value="REJECTED">Rejected</option>
               <option value="SUSPENDED">Suspended</option>
               <option value="INACTIVE">Inactive</option>
+            </select>
+
+            {/* Approval Filter */}
+            <select
+              value={approvalFilter}
+              onChange={(e) => setApprovalFilter(e.target.value)}
+              className="h-8 rounded-md border border-input bg-background px-2.5 text-xs font-medium text-foreground shadow-sm focus:outline-none focus:ring-1 focus:ring-ring"
+            >
+              <option value="ALL">All Approval States</option>
+              <option value="PENDING_APPROVAL">Pending Approval</option>
+              <option value="APPROVED">Approved</option>
+              <option value="REJECTED">Rejected</option>
             </select>
 
             <Button
               type="button"
               variant="outline"
               size="sm"
-              onClick={fetchEmployees}
+              onClick={() => {
+                setSearch('');
+                setDeptFilter('ALL');
+                setTypeFilter('ALL');
+                setStatusFilter('ALL');
+                setApprovalFilter('ALL');
+              }}
               className="h-8 text-xs ml-auto"
             >
               Reset
@@ -223,6 +246,7 @@ export default function EmployeesPage() {
                   {employees.map((emp) => {
                     const typeBadge = getEmploymentTypeBadge(emp.employmentType);
                     const statusBadge = getAccountStatusBadge(emp.status);
+                    const approvalBadge = getApprovalStatusBadge(emp.approvalStatus);
 
                     return (
                       <tr
@@ -291,11 +315,18 @@ export default function EmployeesPage() {
                           </Badge>
                         </td>
 
-                        {/* Account Status */}
+                        {/* Account & Approval Status */}
                         <td className="px-4 py-3.5 text-center">
-                          <Badge variant={statusBadge.variant}>
-                            {statusBadge.label}
-                          </Badge>
+                          <div className="flex flex-col items-center gap-1">
+                            <Badge variant={statusBadge.variant}>
+                              {statusBadge.label}
+                            </Badge>
+                            {emp.approvalStatus && emp.approvalStatus !== 'APPROVED' && (
+                              <Badge variant={approvalBadge.variant} className="text-[10px]">
+                                {approvalBadge.label}
+                              </Badge>
+                            )}
+                          </div>
                         </td>
 
                         {/* Actions */}

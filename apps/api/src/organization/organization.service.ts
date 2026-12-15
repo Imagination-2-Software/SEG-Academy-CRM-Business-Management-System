@@ -3,8 +3,10 @@ import {
   NotFoundException,
   ConflictException,
   BadRequestException,
+  ForbiddenException,
   Logger,
 } from '@nestjs/common';
+import * as crypto from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { PasswordService } from '../auth/password.service';
@@ -17,14 +19,19 @@ import {
   CreateEmployeeDto,
   UpdateEmployeeDto,
   UpdateEmployeeStatusDto,
+  ApproveEmployeeDto,
+  RejectEmployeeDto,
   QueryEmployeesDto,
 } from './dto';
 import {
   AccountStatus,
+  EmployeeApprovalStatus,
   EmploymentType,
   InternshipStatus,
   Prisma,
 } from '@seg/database';
+
+const EMPLOYEE_INVITATION_TTL_HOURS = 72;
 
 export interface PaginatedResult<T> {
   data: T[];
@@ -384,6 +391,9 @@ export class OrganizationService {
     if (query.status) {
       where.user = { status: query.status };
     }
+    if (query.approvalStatus) {
+      where.approvalStatus = query.approvalStatus;
+    }
 
     if (query.search && query.search.trim()) {
       const s = query.search.trim();
@@ -446,6 +456,13 @@ export class OrganizationService {
               },
             },
           },
+          approvedBy: {
+            select: {
+              id: true,
+              fullName: true,
+              email: true,
+            },
+          },
           internProfile: true,
         },
         orderBy: { createdAt: 'desc' },
@@ -462,6 +479,13 @@ export class OrganizationService {
       jobTitle: emp.jobTitle,
       employmentType: emp.employmentType,
       status: emp.user.status,
+      approvalStatus: emp.approvalStatus,
+      approvedById: emp.approvedById,
+      approvedBy: emp.approvedBy,
+      approvedAt: emp.approvedAt,
+      rejectionReason: emp.rejectionReason,
+      invitedAt: emp.invitedAt,
+      activatedAt: emp.activatedAt,
       avatarUrl: emp.user.avatarUrl,
       role: emp.user.role,
       departmentId: emp.departmentId,
@@ -559,12 +583,38 @@ export class OrganizationService {
             },
           },
         },
+        approvedBy: {
+          select: {
+            id: true,
+            fullName: true,
+            email: true,
+          },
+        },
+        invitationTokens: {
+          where: {
+            usedAt: null,
+            revokedAt: null,
+            expiresAt: { gt: new Date() },
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          select: {
+            id: true,
+            expiresAt: true,
+            createdAt: true,
+          },
+        },
       },
     });
 
     if (!emp) {
       throw new NotFoundException(`Employee with ID '${id}' not found.`);
     }
+
+    const activeInvitation =
+      Array.isArray(emp.invitationTokens) && emp.invitationTokens.length > 0
+        ? emp.invitationTokens[0]
+        : null;
 
     return {
       id: emp.id,
@@ -576,6 +626,14 @@ export class OrganizationService {
       jobTitle: emp.jobTitle,
       employmentType: emp.employmentType,
       status: emp.user.status,
+      approvalStatus: emp.approvalStatus,
+      approvedById: emp.approvedById,
+      approvedBy: emp.approvedBy || null,
+      approvedAt: emp.approvedAt,
+      rejectionReason: emp.rejectionReason,
+      invitedAt: emp.invitedAt,
+      activatedAt: emp.activatedAt,
+      activeInvitationExpiresAt: activeInvitation?.expiresAt || null,
       avatarUrl: emp.user.avatarUrl,
       lastLoginAt: emp.user.lastLoginAt,
       role: {
@@ -596,7 +654,7 @@ export class OrganizationService {
             jobTitle: emp.manager.jobTitle,
           }
         : null,
-      directReports: emp.directReports.map((dr) => ({
+      directReports: (emp.directReports || []).map((dr) => ({
         id: dr.id,
         employeeCode: dr.employeeCode,
         fullName: dr.user.fullName,
@@ -626,12 +684,119 @@ export class OrganizationService {
     };
   }
 
+  private assertCanApproveOrReject(actor?: AuthenticatedUser): void {
+    const roles = actor?.roles || [];
+    if (
+      !roles.includes('FOUNDER_SUPER_ADMIN') &&
+      !roles.includes('ADMIN')
+    ) {
+      throw new ForbiddenException(
+        'Only Founder / Super Admin or System Administrator can approve, reject, or manage employee account status.',
+      );
+    }
+  }
+
+  private assertRoleAssignmentAllowed(
+    targetRoleCode: string,
+    actor?: AuthenticatedUser,
+  ): void {
+    if (!actor) return;
+    const actorRoles = actor.roles || [];
+    const normalizedTarget = targetRoleCode.toUpperCase();
+
+    if (normalizedTarget === 'STUDENT') {
+      throw new BadRequestException(
+        'Internal employees cannot be assigned the external STUDENT role.',
+      );
+    }
+
+    if (
+      normalizedTarget === 'FOUNDER_SUPER_ADMIN' &&
+      !actorRoles.includes('FOUNDER_SUPER_ADMIN')
+    ) {
+      throw new ForbiddenException(
+        'Privilege escalation blocked: only FOUNDER_SUPER_ADMIN may assign FOUNDER_SUPER_ADMIN.',
+      );
+    }
+
+    if (
+      normalizedTarget === 'ADMIN' &&
+      !actorRoles.includes('FOUNDER_SUPER_ADMIN') &&
+      !actorRoles.includes('ADMIN')
+    ) {
+      throw new ForbiddenException(
+        'Privilege escalation blocked: HR Manager cannot assign ADMIN or Founder roles.',
+      );
+    }
+  }
+
+  private async issueEmployeeInvitationTokenTx(
+    tx: Prisma.TransactionClient,
+    employeeId: string,
+    userId: string,
+    createdById?: string,
+  ): Promise<{ rawToken: string; expiresAt: Date }> {
+    // Serialize concurrent invitation issuances per employee row when running against PostgreSQL
+    if (typeof (tx as any).$queryRaw === 'function') {
+      await (tx as any).$queryRaw`SELECT "id" FROM public."employees" WHERE "id" = ${employeeId} FOR UPDATE`;
+    }
+
+    const now = new Date();
+    // Revoke ALL prior unused tokens (both active and expired-unused) before issuing replacement
+    await tx.employeeInvitationToken.updateMany({
+      where: {
+        employeeId,
+        usedAt: null,
+        revokedAt: null,
+      },
+      data: {
+        revokedAt: now,
+      },
+    });
+
+    const rawToken = this.passwordService.generateRandomToken(32);
+    const tokenHash = this.passwordService.hashToken(rawToken);
+    const expiresAt = new Date(
+      now.getTime() + EMPLOYEE_INVITATION_TTL_HOURS * 60 * 60 * 1000,
+    );
+
+    try {
+      await tx.employeeInvitationToken.create({
+        data: {
+          employeeId,
+          userId,
+          tokenHash,
+          createdById: createdById || null,
+          expiresAt,
+        },
+      });
+    } catch (error: any) {
+      if (
+        error?.code === 'P2002' ||
+        error?.meta?.constraint?.includes?.('one_active_per_employee') ||
+        error?.message?.includes?.(
+          'employee_invitation_tokens_one_active_per_employee_key',
+        )
+      ) {
+        throw new ConflictException(
+          'Another invitation update is already in progress for this employee. Please retry.',
+        );
+      }
+      throw error;
+    }
+
+    return { rawToken, expiresAt };
+  }
+
   async createEmployee(
     dto: CreateEmployeeDto,
     actor?: AuthenticatedUser,
     clientMeta?: { ipAddress?: string; userAgent?: string },
   ) {
     const normalizedEmail = dto.email.trim().toLowerCase();
+    const employeeCode = dto.employeeCode?.trim()
+      ? dto.employeeCode.trim().toUpperCase()
+      : `EMP-${new Date().getFullYear()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
 
     // 1. Uniqueness checks
     const existingUser = await this.prisma.user.findUnique({
@@ -642,13 +807,13 @@ export class OrganizationService {
     }
 
     const existingCode = await this.prisma.profileEmployee.findUnique({
-      where: { employeeCode: dto.employeeCode.trim().toUpperCase() },
+      where: { employeeCode },
     });
     if (existingCode) {
-      throw new ConflictException(`Employee code '${dto.employeeCode}' is already in use.`);
+      throw new ConflictException(`Employee code '${employeeCode}' is already in use.`);
     }
 
-    // 2. Validate department & team if provided
+    // 2. Validate department, team, manager & mentor if provided
     if (dto.departmentId) {
       const deptExists = await this.prisma.department.findUnique({
         where: { id: dto.departmentId },
@@ -666,7 +831,9 @@ export class OrganizationService {
         throw new BadRequestException(`Team '${dto.teamId}' not found.`);
       }
       if (dto.departmentId && teamExists.departmentId !== dto.departmentId) {
-        throw new BadRequestException(`Team '${dto.teamId}' does not belong to the selected department.`);
+        throw new BadRequestException(
+          `Team '${dto.teamId}' does not belong to the selected department.`,
+        );
       }
     }
 
@@ -679,44 +846,58 @@ export class OrganizationService {
       }
     }
 
-    // 3. Resolve Role
+    if (dto.mentorId) {
+      const mentorExists = await this.prisma.profileEmployee.findUnique({
+        where: { id: dto.mentorId },
+      });
+      if (!mentorExists) {
+        throw new BadRequestException(`Mentor employee '${dto.mentorId}' not found.`);
+      }
+    }
+
+    // 3. Resolve & authorize Role assignment
     let role = null;
     if (dto.roleCode) {
+      this.assertRoleAssignmentAllowed(dto.roleCode, actor);
       role = await this.prisma.role.findFirst({
         where: {
           OR: [{ code: dto.roleCode.toUpperCase() }, { id: dto.roleCode }],
         },
       });
+      if (role) {
+        this.assertRoleAssignmentAllowed(role.code, actor);
+      }
     }
 
     if (!role) {
-      // Default to EMPLOYEE_INTERN if not provided
       role = await this.prisma.role.findUnique({
         where: { code: 'EMPLOYEE_INTERN' },
       });
     }
 
     if (!role) {
-      // Fallback to first role if seeding differs
       role = await this.prisma.role.findFirst();
       if (!role) {
         throw new BadRequestException('No valid system role found to assign to employee.');
       }
     }
 
-    // 4. Generate random temporary password
-    const rawTempPassword = `SEG@${Math.random().toString(36).slice(-8)}!2026`;
-    const passwordHash = await this.passwordService.hashPassword(rawTempPassword);
+    this.assertRoleAssignmentAllowed(role.code, actor);
 
-    // 5. Execute Prisma Transaction (User + ProfileEmployee + optional InternDetails)
-    const result = await this.prisma.$transaction(async (tx) => {
+    // 4. Generate unusable random placeholder Argon2id hash until employee activates account
+    const placeholderSecret = this.passwordService.generateRandomToken(32);
+    const passwordHash = await this.passwordService.hashPassword(placeholderSecret);
+    const now = new Date();
+
+    // 5. Atomic Prisma Transaction: User (INVITED) + ProfileEmployee (PENDING_APPROVAL) + InternDetails + Invitation Token
+    const { created, invitation } = await this.prisma.$transaction(async (tx) => {
       const createdUser = await tx.user.create({
         data: {
           email: normalizedEmail,
           fullName: dto.fullName.trim(),
           phoneNumber: dto.phoneNumber?.trim() || null,
           roleId: role.id,
-          status: AccountStatus.ACTIVE,
+          status: AccountStatus.INVITED,
           passwordHash,
         },
         include: {
@@ -727,13 +908,15 @@ export class OrganizationService {
       const createdProfile = await tx.profileEmployee.create({
         data: {
           userId: createdUser.id,
-          employeeCode: dto.employeeCode.trim().toUpperCase(),
+          employeeCode,
           jobTitle: dto.jobTitle.trim(),
           employmentType: dto.employmentType,
           departmentId: dto.departmentId || null,
           teamId: dto.teamId || null,
           managerId: dto.managerId || null,
           joinDate: new Date(dto.joinDate),
+          approvalStatus: EmployeeApprovalStatus.PENDING_APPROVAL,
+          invitedAt: now,
         },
         include: {
           department: true,
@@ -749,29 +932,43 @@ export class OrganizationService {
             mentorId: dto.mentorId || null,
             status: InternshipStatus.ACTIVE,
             startDate: new Date(dto.joinDate),
-            endDate: dto.endDate ? new Date(dto.endDate) : new Date(Date.now() + 180 * 24 * 60 * 60 * 1000),
+            endDate: dto.endDate
+              ? new Date(dto.endDate)
+              : new Date(Date.now() + 180 * 24 * 60 * 60 * 1000),
             collegeName: dto.collegeName?.trim() || null,
             academicDegree: dto.academicDegree?.trim() || null,
           },
         });
       }
 
+      const tokenResult = await this.issueEmployeeInvitationTokenTx(
+        tx,
+        createdProfile.id,
+        createdUser.id,
+        actor?.userId,
+      );
+
       return {
-        id: createdProfile.id,
-        userId: createdUser.id,
-        employeeCode: createdProfile.employeeCode,
-        fullName: createdUser.fullName,
-        email: createdUser.email,
-        phoneNumber: createdUser.phoneNumber,
-        jobTitle: createdProfile.jobTitle,
-        employmentType: createdProfile.employmentType,
-        status: createdUser.status,
-        role: createdUser.role,
-        department: createdProfile.department,
-        team: createdProfile.team,
-        internDetails: internRecord,
-        joinDate: createdProfile.joinDate,
-        createdAt: createdProfile.createdAt,
+        created: {
+          id: createdProfile.id,
+          userId: createdUser.id,
+          employeeCode: createdProfile.employeeCode,
+          fullName: createdUser.fullName,
+          email: createdUser.email,
+          phoneNumber: createdUser.phoneNumber,
+          jobTitle: createdProfile.jobTitle,
+          employmentType: createdProfile.employmentType,
+          status: createdUser.status,
+          approvalStatus: createdProfile.approvalStatus,
+          invitedAt: createdProfile.invitedAt,
+          role: createdUser.role,
+          department: createdProfile.department,
+          team: createdProfile.team,
+          internDetails: internRecord,
+          joinDate: createdProfile.joinDate,
+          createdAt: createdProfile.createdAt,
+        },
+        invitation: tokenResult,
       };
     });
 
@@ -780,18 +977,297 @@ export class OrganizationService {
         actorUserId: actor.userId,
         action: 'EMPLOYEE_CREATE',
         resource: 'employees',
-        resourceId: result.id,
+        resourceId: created.id,
         payload: {
-          employeeCode: result.employeeCode,
-          email: result.email,
-          employmentType: result.employmentType,
+          employeeCode: created.employeeCode,
+          email: created.email,
+          employmentType: created.employmentType,
+          roleCode: created.role.code,
+          status: created.status,
+          approvalStatus: created.approvalStatus,
+          invitationExpiresAt: invitation.expiresAt.toISOString(),
         },
         ipAddress: clientMeta?.ipAddress,
         userAgent: clientMeta?.userAgent,
       });
     }
 
-    return result;
+    const isProduction = process.env.NODE_ENV === 'production';
+
+    return {
+      ...created,
+      invitation: {
+        expiresAt: invitation.expiresAt,
+        ...(isProduction
+          ? {}
+          : {
+              invitationToken: invitation.rawToken,
+              activationPath: `/activate-employee?token=${invitation.rawToken}`,
+            }),
+      },
+    };
+  }
+
+  async resendInvitation(
+    id: string,
+    actor?: AuthenticatedUser,
+    clientMeta?: { ipAddress?: string; userAgent?: string },
+  ) {
+    const existing = await this.prisma.profileEmployee.findUnique({
+      where: { id },
+      include: { user: true },
+    });
+
+    if (!existing) {
+      throw new NotFoundException(`Employee with ID '${id}' not found.`);
+    }
+
+    if (existing.user.status !== AccountStatus.INVITED) {
+      throw new BadRequestException(
+        `Cannot resend invitation when employee account status is '${existing.user.status}'.`,
+      );
+    }
+
+    if (existing.approvalStatus === EmployeeApprovalStatus.REJECTED) {
+      throw new BadRequestException('Cannot invite a rejected employee onboarding record.');
+    }
+
+    const now = new Date();
+    const invitation = await this.prisma.$transaction(async (tx) => {
+      const issued = await this.issueEmployeeInvitationTokenTx(
+        tx,
+        existing.id,
+        existing.userId,
+        actor?.userId,
+      );
+      const updated = await tx.profileEmployee.updateMany({
+        where: {
+          id: existing.id,
+          activatedAt: null,
+          approvalStatus: { not: EmployeeApprovalStatus.REJECTED },
+        },
+        data: { invitedAt: now },
+      });
+      if (updated.count !== 1) {
+        throw new ConflictException(
+          'Employee invitation eligibility changed concurrently; resend aborted.',
+        );
+      }
+      return issued;
+    });
+
+    await this.auditService.log({
+      actorUserId: actor?.userId,
+      action: 'EMPLOYEE_INVITATION_RESENT',
+      resource: 'employees',
+      resourceId: existing.id,
+      payload: {
+        employeeCode: existing.employeeCode,
+        email: existing.user.email,
+        invitationExpiresAt: invitation.expiresAt.toISOString(),
+      },
+      ipAddress: clientMeta?.ipAddress,
+      userAgent: clientMeta?.userAgent,
+    });
+
+    const isProduction = process.env.NODE_ENV === 'production';
+
+    return {
+      success: true,
+      employeeId: existing.id,
+      email: existing.user.email,
+      expiresAt: invitation.expiresAt,
+      message: `Single-use invitation regenerated for ${existing.user.email}.`,
+      ...(isProduction
+        ? {}
+        : {
+            invitationToken: invitation.rawToken,
+            activationPath: `/activate-employee?token=${invitation.rawToken}`,
+          }),
+    };
+  }
+
+  async approveEmployee(
+    id: string,
+    dto: ApproveEmployeeDto,
+    actor?: AuthenticatedUser,
+    clientMeta?: { ipAddress?: string; userAgent?: string },
+  ) {
+    this.assertCanApproveOrReject(actor);
+
+    const existing = await this.prisma.profileEmployee.findUnique({
+      where: { id },
+      include: { user: true },
+    });
+
+    if (!existing) {
+      throw new NotFoundException(`Employee with ID '${id}' not found.`);
+    }
+
+    if (actor && existing.userId === actor.userId) {
+      throw new ForbiddenException('Self-approval is prohibited.');
+    }
+
+    if (
+      existing.approvalStatus === EmployeeApprovalStatus.APPROVED &&
+      existing.user.status === AccountStatus.ACTIVE
+    ) {
+      throw new ConflictException('Employee onboarding is already approved and active.');
+    }
+
+    if (existing.approvalStatus === EmployeeApprovalStatus.REJECTED) {
+      throw new BadRequestException(
+        'Rejected employee onboarding records cannot be directly approved.',
+      );
+    }
+
+    if (existing.user.status === AccountStatus.INVITED || !existing.activatedAt) {
+      throw new BadRequestException(
+        'Employee must activate their account and set a password before approval.',
+      );
+    }
+
+    const approvedAt = new Date();
+    await this.prisma.$transaction(async (tx) => {
+      const empUpdate = await tx.profileEmployee.updateMany({
+        where: {
+          id: existing.id,
+          approvalStatus: EmployeeApprovalStatus.PENDING_APPROVAL,
+          activatedAt: { not: null },
+        },
+        data: {
+          approvalStatus: EmployeeApprovalStatus.APPROVED,
+          approvedById: actor?.userId || null,
+          approvedAt,
+          rejectionReason: null,
+        },
+      });
+      if (empUpdate.count !== 1) {
+        throw new ConflictException(
+          'Employee approval state changed concurrently or is no longer pending approval.',
+        );
+      }
+
+      const userUpdate = await tx.user.updateMany({
+        where: {
+          id: existing.userId,
+          status: { notIn: [AccountStatus.INVITED, AccountStatus.REJECTED] },
+        },
+        data: {
+          status: AccountStatus.ACTIVE,
+        },
+      });
+      if (userUpdate.count !== 1) {
+        throw new ConflictException(
+          'Linked user account state changed concurrently; approval aborted.',
+        );
+      }
+    });
+
+    await this.auditService.log({
+      actorUserId: actor?.userId,
+      action: 'EMPLOYEE_APPROVED',
+      resource: 'employees',
+      resourceId: existing.id,
+      payload: {
+        employeeCode: existing.employeeCode,
+        email: existing.user.email,
+        approvalStatus: EmployeeApprovalStatus.APPROVED,
+        approvedAt: approvedAt.toISOString(),
+        notes: dto.notes?.trim() || null,
+      },
+      ipAddress: clientMeta?.ipAddress,
+      userAgent: clientMeta?.userAgent,
+    });
+
+    return this.getEmployeeById(existing.id);
+  }
+
+  async rejectEmployee(
+    id: string,
+    dto: RejectEmployeeDto,
+    actor?: AuthenticatedUser,
+    clientMeta?: { ipAddress?: string; userAgent?: string },
+  ) {
+    this.assertCanApproveOrReject(actor);
+
+    const reason = dto.reason?.trim();
+    if (!reason) {
+      throw new BadRequestException('Rejection reason is required.');
+    }
+
+    const existing = await this.prisma.profileEmployee.findUnique({
+      where: { id },
+      include: { user: true },
+    });
+
+    if (!existing) {
+      throw new NotFoundException(`Employee with ID '${id}' not found.`);
+    }
+
+    if (actor && existing.userId === actor.userId) {
+      throw new ForbiddenException('Self-rejection is prohibited.');
+    }
+
+    if (existing.approvalStatus === EmployeeApprovalStatus.REJECTED) {
+      throw new BadRequestException('Employee onboarding record is already rejected.');
+    }
+
+    const rejectedAt = new Date();
+    await this.prisma.$transaction(async (tx) => {
+      const empUpdate = await tx.profileEmployee.updateMany({
+        where: {
+          id: existing.id,
+          approvalStatus: existing.approvalStatus,
+        },
+        data: {
+          approvalStatus: EmployeeApprovalStatus.REJECTED,
+          approvedById: actor?.userId || null,
+          approvedAt: rejectedAt,
+          rejectionReason: reason,
+        },
+      });
+      if (empUpdate.count !== 1) {
+        throw new ConflictException(
+          'Employee onboarding state changed concurrently; rejection could not be completed.',
+        );
+      }
+
+      await tx.user.update({
+        where: { id: existing.userId },
+        data: {
+          status: AccountStatus.REJECTED,
+        },
+      });
+
+      await tx.refreshToken.updateMany({
+        where: { userId: existing.userId, isRevoked: false },
+        data: { isRevoked: true },
+      });
+
+      await tx.employeeInvitationToken.updateMany({
+        where: { employeeId: existing.id, usedAt: null, revokedAt: null },
+        data: { revokedAt: rejectedAt },
+      });
+    });
+
+    await this.auditService.log({
+      actorUserId: actor?.userId,
+      action: 'EMPLOYEE_REJECTED',
+      resource: 'employees',
+      resourceId: existing.id,
+      payload: {
+        employeeCode: existing.employeeCode,
+        email: existing.user.email,
+        approvalStatus: EmployeeApprovalStatus.REJECTED,
+        rejectedAt: rejectedAt.toISOString(),
+        reason,
+      },
+      ipAddress: clientMeta?.ipAddress,
+      userAgent: clientMeta?.userAgent,
+    });
+
+    return this.getEmployeeById(existing.id);
   }
 
   async updateEmployee(
@@ -892,6 +1368,8 @@ export class OrganizationService {
     actor?: AuthenticatedUser,
     clientMeta?: { ipAddress?: string; userAgent?: string },
   ) {
+    this.assertCanApproveOrReject(actor);
+
     const existing = await this.prisma.profileEmployee.findUnique({
       where: { id },
       include: { user: true },
@@ -901,15 +1379,41 @@ export class OrganizationService {
       throw new NotFoundException(`Employee with ID '${id}' not found.`);
     }
 
-    const updatedUser = await this.prisma.user.update({
-      where: { id: existing.userId },
-      data: { status: dto.status },
-      select: {
-        id: true,
-        fullName: true,
-        email: true,
-        status: true,
-      },
+    if (
+      dto.status === AccountStatus.ACTIVE &&
+      existing.approvalStatus !== EmployeeApprovalStatus.APPROVED
+    ) {
+      throw new ForbiddenException(
+        'Cannot activate employee account before Founder/Admin onboarding approval.',
+      );
+    }
+
+    if (dto.status === AccountStatus.INVITED) {
+      throw new BadRequestException(
+        'Cannot revert an employee account manually to INVITED via status update.',
+      );
+    }
+
+    const updatedUser = await this.prisma.$transaction(async (tx) => {
+      const u = await tx.user.update({
+        where: { id: existing.userId },
+        data: { status: dto.status },
+        select: {
+          id: true,
+          fullName: true,
+          email: true,
+          status: true,
+        },
+      });
+
+      if (dto.status !== AccountStatus.ACTIVE) {
+        await tx.refreshToken.updateMany({
+          where: { userId: existing.userId, isRevoked: false },
+          data: { isRevoked: true },
+        });
+      }
+
+      return u;
     });
 
     if (actor) {
@@ -918,7 +1422,11 @@ export class OrganizationService {
         action: 'EMPLOYEE_STATUS_UPDATE',
         resource: 'employees',
         resourceId: id,
-        payload: { previousStatus: existing.user.status, newStatus: dto.status },
+        payload: {
+          previousStatus: existing.user.status,
+          newStatus: dto.status,
+          approvalStatus: existing.approvalStatus,
+        },
         ipAddress: clientMeta?.ipAddress,
         userAgent: clientMeta?.userAgent,
       });
@@ -929,6 +1437,7 @@ export class OrganizationService {
       userId: updatedUser.id,
       employeeCode: existing.employeeCode,
       status: updatedUser.status,
+      approvalStatus: existing.approvalStatus,
     };
   }
 }

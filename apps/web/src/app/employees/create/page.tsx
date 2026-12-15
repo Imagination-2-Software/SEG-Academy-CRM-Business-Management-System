@@ -13,6 +13,7 @@ import {
   ProfileEmployee,
   EmploymentType,
 } from '@/lib/api/organization';
+import { useAuth } from '@/lib/auth';
 import {
   ArrowLeft,
   UserSquare2,
@@ -22,13 +23,20 @@ import {
   Building2,
   ShieldCheck,
   Briefcase,
+  Copy,
+  Mail,
 } from 'lucide-react';
 
 function CreateEmployeeContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { user } = useAuth();
   const initialDeptId = searchParams.get('departmentId') || '';
   const initialTeamId = searchParams.get('teamId') || '';
+
+  const callerRoleCode = user?.role?.code || '';
+  const isFounderCaller = callerRoleCode === 'FOUNDER_SUPER_ADMIN';
+  const isAdminCaller = callerRoleCode === 'ADMIN';
 
   // Form State
   const [fullName, setFullName] = useState('');
@@ -62,6 +70,8 @@ function CreateEmployeeContent() {
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [createdEmployee, setCreatedEmployee] = useState<ProfileEmployee | null>(null);
+  const [copiedLink, setCopiedLink] = useState(false);
 
   useEffect(() => {
     const loadPrerequisites = async () => {
@@ -129,15 +139,91 @@ function CreateEmployeeContent() {
             : undefined,
       });
 
-      router.push(`/employees/${created.id}`);
+      setCreatedEmployee(created);
+      setIsSubmitting(false);
     } catch (err: any) {
       setErrorMessage(err.message || 'Failed to onboard employee.');
       setIsSubmitting(false);
     }
   };
 
+  if (createdEmployee) {
+    const devActivationUrl =
+      createdEmployee.invitation?.activationPath && typeof window !== 'undefined'
+        ? `${window.location.origin}${createdEmployee.invitation.activationPath}`
+        : createdEmployee.invitation?.activationPath;
+
+    return (
+      <AppShell allowedRoles={['FOUNDER_SUPER_ADMIN', 'ADMIN', 'HR_MANAGER']}>
+        <div className="mx-auto max-w-2xl space-y-6">
+          <div className="rounded-2xl border border-emerald-200 bg-card p-6 shadow-sm space-y-5 dark:border-emerald-900/50">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600">
+                <CheckCircle2 className="h-5 w-5" />
+              </div>
+              <div className="space-y-1">
+                <h1 className="text-xl font-bold text-foreground">
+                  Employee Record Created &amp; Invitation Generated
+                </h1>
+                <p className="text-xs text-muted-foreground">
+                  <strong className="text-foreground">{createdEmployee.fullName}</strong> ({createdEmployee.employeeCode}) has been saved in <span className="font-semibold">INVITED</span> status and is awaiting password setup and Founder/Admin approval.
+                </p>
+              </div>
+            </div>
+
+            {devActivationUrl && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 space-y-2.5 dark:border-amber-900/50 dark:bg-amber-950/20">
+                <div className="flex items-center gap-2 text-xs font-semibold text-amber-900 dark:text-amber-300">
+                  <Mail className="h-4 w-4" />
+                  <span>Development Activation Link (Single-Use, No Email Sent)</span>
+                </div>
+                <p className="text-[11px] text-amber-800/90 dark:text-amber-300/80">
+                  Copy and share this local single-use link to activate the employee account and set their password:
+                </p>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    type="text"
+                    readOnly
+                    value={devActivationUrl}
+                    className="flex-1 rounded-md border border-amber-300 bg-background px-3 py-1.5 font-mono text-[11px] text-foreground"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(devActivationUrl);
+                      setCopiedLink(true);
+                    }}
+                    className="shrink-0 text-xs"
+                  >
+                    <Copy className="mr-1.5 h-3.5 w-3.5" />
+                    {copiedLink ? 'Copied!' : 'Copy Link'}
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-end gap-3 pt-2 border-t border-border/60">
+              <Link href="/hr/onboarding">
+                <Button variant="outline" size="sm" className="text-xs">
+                  Go to HR Onboarding
+                </Button>
+              </Link>
+              <Link href={`/employees/${createdEmployee.id}`}>
+                <Button size="sm" className="bg-seg-plum text-white hover:bg-seg-plum-hover text-xs">
+                  View Employee Dossier
+                </Button>
+              </Link>
+            </div>
+          </div>
+        </div>
+      </AppShell>
+    );
+  }
+
   return (
-    <AppShell allowedRoles={['FOUNDER_SUPER_ADMIN', 'ADMIN']} requiredPermission="users:create">
+    <AppShell allowedRoles={['FOUNDER_SUPER_ADMIN', 'ADMIN', 'HR_MANAGER']}>
       <div className="mx-auto max-w-3xl space-y-6">
         {/* Breadcrumb */}
         <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
@@ -330,12 +416,17 @@ function CreateEmployeeContent() {
                   className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm font-medium text-foreground shadow-sm focus:outline-none focus:ring-1 focus:ring-ring"
                   required
                 >
-                  <option value="TRAINER_FACULTY">Faculty & Trainer</option>
+                  <option value="TRAINER_FACULTY">Faculty &amp; Trainer</option>
                   <option value="TEAM_LEADER">Team Leader</option>
                   <option value="EMPLOYEE_INTERN">Employee / Intern</option>
                   <option value="FINANCE_MANAGER">Finance Manager</option>
-                  <option value="ADMIN">System Administrator</option>
-                  <option value="FOUNDER_SUPER_ADMIN">Founder & Super Admin</option>
+                  <option value="HR_MANAGER">HR Manager</option>
+                  {(isFounderCaller || isAdminCaller) && (
+                    <option value="ADMIN">System Administrator</option>
+                  )}
+                  {isFounderCaller && (
+                    <option value="FOUNDER_SUPER_ADMIN">Founder &amp; Super Admin</option>
+                  )}
                 </select>
               </div>
 

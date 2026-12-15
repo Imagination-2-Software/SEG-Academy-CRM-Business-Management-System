@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useRef, useLayoutEffect } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useAuth } from '@/lib/auth';
@@ -14,9 +14,18 @@ interface SidebarProps {
   onClose?: () => void;
 }
 
+let savedSidebarScrollTop = 0;
+
 export function Sidebar({ isMobileOpen = false, onClose }: SidebarProps) {
   const pathname = usePathname();
   const { user, hasRole, hasPermission } = useAuth();
+  const navRef = useRef<HTMLElement>(null);
+
+  useLayoutEffect(() => {
+    if (navRef.current && savedSidebarScrollTop > 0) {
+      navRef.current.scrollTop = savedSidebarScrollTop;
+    }
+  }, []);
 
   const filteredItems = NAVIGATION_ITEMS.filter((item) => {
     if (item.requiredRoles && item.requiredRoles.length > 0) {
@@ -45,7 +54,11 @@ export function Sidebar({ isMobileOpen = false, onClose }: SidebarProps) {
     >
       {/* Brand Header with SEG Logo & Mobile Close Button */}
       <div className="flex h-16 shrink-0 items-center justify-between border-b border-border/70 px-5">
-        <Link href="/dashboard" className="flex items-center gap-2" onClick={onClose}>
+        <Link
+          href={user?.role?.code === 'TRAINER_FACULTY' ? '/academics/timetable' : '/dashboard'}
+          className="flex items-center gap-2"
+          onClick={onClose}
+        >
           <SegLogo size={32} />
         </Link>
         {isMobileOpen && (
@@ -60,7 +73,13 @@ export function Sidebar({ isMobileOpen = false, onClose }: SidebarProps) {
       </div>
 
       {/* Navigation Sections */}
-      <div className="flex-1 overflow-y-auto px-3 py-3 space-y-4">
+      <div
+        ref={navRef as React.RefObject<HTMLDivElement>}
+        onScroll={(e) => {
+          savedSidebarScrollTop = e.currentTarget.scrollTop;
+        }}
+        className="flex-1 overflow-y-auto px-3 py-3 space-y-4"
+      >
         {sections.map((sectionName) => {
           const sectionItems = filteredItems.filter((i) => i.section === sectionName);
           if (sectionItems.length === 0) return null;

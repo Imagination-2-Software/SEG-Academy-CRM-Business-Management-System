@@ -1,7 +1,14 @@
 import { apiClient } from './client';
 
 export type EmploymentType = 'FULL_TIME' | 'PART_TIME' | 'CONTRACT' | 'INTERN';
-export type AccountStatus = 'ACTIVE' | 'INACTIVE' | 'SUSPENDED' | 'INVITED';
+export type AccountStatus =
+  | 'ACTIVE'
+  | 'INACTIVE'
+  | 'SUSPENDED'
+  | 'INVITED'
+  | 'PENDING_APPROVAL'
+  | 'REJECTED';
+export type EmployeeApprovalStatus = 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED';
 export type InternshipStatus = 'ACTIVE' | 'COMPLETED' | 'TERMINATED';
 
 export interface DepartmentHeadSummary {
@@ -93,6 +100,18 @@ export interface EmployeeSummary {
   roleCode: string;
   roleName: string;
   status: AccountStatus;
+  approvalStatus: EmployeeApprovalStatus;
+  approvedById?: string | null;
+  approvedBy?: {
+    id: string;
+    fullName: string;
+    email: string;
+  } | null;
+  approvedAt?: string | null;
+  rejectionReason?: string | null;
+  invitedAt?: string | null;
+  activatedAt?: string | null;
+  activeInvitationExpiresAt?: string | null;
   joinDate: string;
   avatarUrl?: string;
 }
@@ -101,6 +120,11 @@ export interface ProfileEmployee extends EmployeeSummary {
   exitDate?: string;
   directReports?: EmployeeSummary[];
   internProfile?: InternDetails;
+  invitation?: {
+    expiresAt: string;
+    invitationToken?: string;
+    activationPath?: string;
+  };
   createdAt: string;
   updatedAt: string;
 }
@@ -179,8 +203,12 @@ export function getAccountStatusBadge(status: AccountStatus) {
   switch (status) {
     case 'ACTIVE':
       return { label: 'Active', variant: 'success' as const };
+    case 'PENDING_APPROVAL':
+      return { label: 'Pending Approval', variant: 'info' as const };
     case 'INVITED':
       return { label: 'Invited', variant: 'warning' as const };
+    case 'REJECTED':
+      return { label: 'Rejected', variant: 'destructive' as const };
     case 'SUSPENDED':
       return { label: 'Suspended', variant: 'destructive' as const };
     case 'INACTIVE':
@@ -188,6 +216,36 @@ export function getAccountStatusBadge(status: AccountStatus) {
     default:
       return { label: status, variant: 'neutral' as const };
   }
+}
+
+export function getApprovalStatusBadge(status?: EmployeeApprovalStatus) {
+  switch (status) {
+    case 'APPROVED':
+      return { label: 'Approved', variant: 'success' as const };
+    case 'REJECTED':
+      return { label: 'Rejected', variant: 'destructive' as const };
+    case 'PENDING_APPROVAL':
+    default:
+      return { label: 'Pending Approval', variant: 'warning' as const };
+  }
+}
+
+function mapApiEmployee(raw: any): ProfileEmployee {
+  return {
+    ...raw,
+    departmentName: raw.departmentName || raw.department?.name || undefined,
+    teamName: raw.teamName || raw.team?.name || undefined,
+    managerName: raw.managerName || raw.manager?.fullName || undefined,
+    roleCode: raw.roleCode || raw.role?.code || '',
+    roleName: raw.roleName || raw.role?.name || '',
+    approvalStatus: raw.approvalStatus || 'PENDING_APPROVAL',
+    internProfile: raw.internProfile || (raw.internDetails
+      ? {
+          ...raw.internDetails,
+          mentorName: raw.internDetails.mentorName || raw.internDetails.mentor?.fullName,
+        }
+      : undefined),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -287,6 +345,7 @@ export const organizationService = {
     teamId?: string;
     employmentType?: string;
     status?: string;
+    approvalStatus?: string;
     page?: number;
     limit?: number;
   }): Promise<ProfileEmployee[]> {
@@ -296,30 +355,32 @@ export const organizationService = {
     if (params?.teamId && params.teamId !== 'ALL') query.set('teamId', params.teamId);
     if (params?.employmentType && params.employmentType !== 'ALL') query.set('employmentType', params.employmentType);
     if (params?.status && params.status !== 'ALL') query.set('status', params.status);
+    if (params?.approvalStatus && params.approvalStatus !== 'ALL') query.set('approvalStatus', params.approvalStatus);
     if (params?.page) query.set('page', String(params.page));
     if (params?.limit) query.set('limit', String(params.limit || 50));
 
     const queryString = query.toString() ? `?${query.toString()}` : '';
     const res: any = await apiClient.get(`/employees${queryString}`);
 
+    let rawList: any[] = [];
     if (res?.success && res?.data) {
-      if (Array.isArray(res.data)) return res.data;
-      if (Array.isArray(res.data.data)) return res.data.data;
+      if (Array.isArray(res.data)) rawList = res.data;
+      else if (Array.isArray(res.data.data)) rawList = res.data.data;
+    } else if (Array.isArray(res)) {
+      rawList = res;
     }
-    if (Array.isArray(res)) return res;
-    return [];
+    return rawList.map(mapApiEmployee);
   },
 
   async getEmployeeById(id: string): Promise<ProfileEmployee | null> {
     const res: any = await apiClient.get(`/employees/${id}`);
-    if (res?.success && res?.data) return res.data;
-    if (res?.data) return res.data;
-    return res || null;
+    const payload = res?.success && res?.data ? res.data : res?.data || res;
+    return payload ? mapApiEmployee(payload) : null;
   },
 
   async createEmployee(payload: CreateEmployeePayload): Promise<ProfileEmployee> {
     const body: Record<string, any> = {
-      employeeCode: payload.employeeCode?.trim().toUpperCase(),
+      employeeCode: payload.employeeCode?.trim() ? payload.employeeCode.trim().toUpperCase() : undefined,
       fullName: payload.fullName.trim(),
       email: payload.email.trim().toLowerCase(),
       phoneNumber: payload.phoneNumber?.trim() || undefined,
@@ -340,17 +401,63 @@ export const organizationService = {
     }
 
     const res: any = await apiClient.post('/employees', body);
-    if (res?.success && res?.data) return res.data;
-    return res?.data || res;
+    const data = res?.success && res?.data ? res.data : res?.data || res;
+    return mapApiEmployee(data);
   },
 
   async updateEmployee(id: string, payload: Partial<CreateEmployeePayload>): Promise<ProfileEmployee> {
     const res: any = await apiClient.patch(`/employees/${id}`, payload);
-    if (res?.success && res?.data) return res.data;
-    return res?.data || res;
+    const data = res?.success && res?.data ? res.data : res?.data || res;
+    return mapApiEmployee(data);
   },
 
   async updateEmployeeStatus(id: string, status: AccountStatus): Promise<void> {
     await apiClient.patch(`/employees/${id}/status`, { status });
+  },
+
+  async resendEmployeeInvitation(id: string): Promise<{
+    success: boolean;
+    employeeId: string;
+    email: string;
+    expiresAt: string;
+    message: string;
+    invitationToken?: string;
+    activationPath?: string;
+  }> {
+    const res: any = await apiClient.post(`/employees/${id}/resend-invitation`, {});
+    return res?.success && res?.data ? res.data : res?.data || res;
+  },
+
+  async approveEmployee(id: string, notes?: string): Promise<ProfileEmployee> {
+    const res: any = await apiClient.post(`/employees/${id}/approve`, {
+      ...(notes?.trim() ? { notes: notes.trim() } : {}),
+    });
+    const data = res?.success && res?.data ? res.data : res?.data || res;
+    return mapApiEmployee(data);
+  },
+
+  async rejectEmployee(id: string, reason: string): Promise<ProfileEmployee> {
+    const res: any = await apiClient.post(`/employees/${id}/reject`, {
+      reason: reason.trim(),
+    });
+    const data = res?.success && res?.data ? res.data : res?.data || res;
+    return mapApiEmployee(data);
+  },
+
+  async activateEmployeeAccount(
+    token: string,
+    password: string,
+  ): Promise<{
+    success: boolean;
+    status: string;
+    approvalStatus: string;
+    message: string;
+  }> {
+    const res: any = await apiClient.post(
+      '/auth/employee/activate',
+      { token: token.trim(), password },
+      { requiresAuth: false },
+    );
+    return res?.success && res?.data ? res.data : res?.data || res;
   },
 };

@@ -395,7 +395,7 @@ export default function TaskDetailPage() {
 
                             {sub.reviews[0].feedback && (
                               <p className="text-xs text-muted-foreground italic border-t border-border/60 pt-2 mt-1">
-                                "{sub.reviews[0].feedback}"
+                                &ldquo;{sub.reviews[0].feedback}&rdquo;
                               </p>
                             )}
                           </div>

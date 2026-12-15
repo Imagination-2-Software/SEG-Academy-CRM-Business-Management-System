@@ -1,6 +1,7 @@
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import cookieParser = require('cookie-parser');
 import { AppModule } from './app.module';
 import { setupSwagger } from './common/config/swagger.config';
 import { buildCorsOptions } from './common/security/cors.config';
@@ -14,8 +15,9 @@ async function bootstrap() {
   const nodeEnv = configService.get<string>('NODE_ENV') || 'development';
   const isProduction = nodeEnv === 'production';
 
-  // 1. HTTP Security Headers (OWASP Content-Security-Policy, HSTS, Frameguard, etc.)
+  // 1. HTTP Security Headers & Cookie Parser
   app.use(securityHeadersMiddleware({ isProduction }));
+  app.use(cookieParser());
 
   // 2. Global validation pipe
   app.useGlobalPipes(

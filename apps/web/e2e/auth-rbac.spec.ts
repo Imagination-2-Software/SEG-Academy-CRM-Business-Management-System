@@ -5,13 +5,15 @@ test.describe('Part 14 Stage 3A: Authentication & RBAC Browser E2E Tests', () =>
   // =========================================================================
   // 1. LOGIN PAGE RENDERING
   // =========================================================================
-  test('1. Login page renders correctly with email, password, and brand logo', async ({ page }) => {
+  test('1. Login page renders correctly with role dropdown, email, password, and brand logo', async ({ page }) => {
     await page.goto('/login');
 
-    // Title and form fields
-    await expect(page.locator('h1, h2, h3, [role="heading"]').filter({ hasText: 'Sign In' })).toBeVisible();
+    // Title and redesigned form fields
+    await expect(page.locator('h1, h2, h3, [role="heading"]').filter({ hasText: 'Welcome Back!' })).toBeVisible();
+    await expect(page.locator('#login-as')).toBeVisible();
     await expect(page.locator('input[type="email"], input[name="email"], input[placeholder*="email" i]')).toBeVisible();
     await expect(page.locator('input[type="password"], input[name="password"]')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Show password' })).toBeVisible();
     await expect(page.locator('button[type="submit"]')).toBeVisible();
 
     // Forgot password link exists
@@ -99,33 +101,59 @@ test.describe('Part 14 Stage 3A: Authentication & RBAC Browser E2E Tests', () =>
     await expect(sidebar.locator('a[href="/audit-logs"]')).toBeVisible();
   });
 
-  test('5b. FINANCE_MANAGER sidebar displays Invoices & Reports, but hides Departments & Users', async ({ financePage }) => {
+  test('5b. FINANCE_MANAGER is denied /dashboard and sees only Finance navigation in authorized portal', async ({ financePage }) => {
+    // Direct access to Admin /dashboard is strictly blocked
     await financePage.goto('/dashboard');
-    const sidebar = financePage.locator('aside');
-    await expect(sidebar).toBeVisible();
+    await expect(financePage.getByRole('heading', { name: 'Access Restricted' })).toBeVisible({ timeout: 5000 });
 
-    // Allowed Finance items
-    await expect(sidebar.locator('a[href="/invoices"]')).toBeVisible();
-    await expect(sidebar.locator('a[href="/credit-notes"]')).toBeVisible();
-    await expect(sidebar.locator('a[href="/refunds"]')).toBeVisible();
-    await expect(sidebar.locator('a[href="/reports"]')).toBeVisible();
+    // Authorized Finance Portal (/finance/dashboard) renders Finance sidebar
+    await financePage.goto('/finance/dashboard');
+    const financeSidebar = financePage.locator('aside');
+    await expect(financeSidebar).toBeVisible();
+
+    await expect(financeSidebar.getByRole('link', { name: 'Finance Dashboard' })).toBeVisible();
+    await expect(financeSidebar.locator('a[href="/finance/invoices"]')).toBeVisible();
+    await expect(financeSidebar.locator('a[href="/finance/payments"]')).toBeVisible();
+    await expect(financeSidebar.locator('a[href="/finance/refunds"]')).toBeVisible();
+    await expect(financeSidebar.locator('a[href="/finance/credit-notes"]')).toBeVisible();
+    await expect(financeSidebar.locator('a[href="/finance/reports"]')).toBeVisible();
+
+    // Permitted billing view (/invoices) hides Organization & System admin links
+    await financePage.goto('/invoices');
+    const appSidebar = financePage.locator('aside');
+    await expect(appSidebar).toBeVisible();
+    await expect(appSidebar.locator('a[href="/invoices"]')).toBeVisible();
+    await expect(appSidebar.locator('a[href="/credit-notes"]')).toBeVisible();
+    await expect(appSidebar.locator('a[href="/refunds"]')).toBeVisible();
+    await expect(appSidebar.locator('a[href="/reports"]')).toBeVisible();
 
     // Forbidden Organization / System items
-    await expect(sidebar.locator('a[href="/departments"]')).toHaveCount(0);
-    await expect(sidebar.locator('a[href="/employees"]')).toHaveCount(0);
-    await expect(sidebar.locator('a[href="/users"]')).toHaveCount(0);
-    await expect(sidebar.locator('a[href="/audit-logs"]')).toHaveCount(0);
+    await expect(appSidebar.locator('a[href="/departments"]')).toHaveCount(0);
+    await expect(appSidebar.locator('a[href="/employees"]')).toHaveCount(0);
+    await expect(appSidebar.locator('a[href="/users"]')).toHaveCount(0);
+    await expect(appSidebar.locator('a[href="/audit-logs"]')).toHaveCount(0);
   });
 
-  test('5c. EMPLOYEE_INTERN sidebar displays only Tasks and Dashboard', async ({ internPage }) => {
+  test('5c. EMPLOYEE_INTERN is denied /dashboard and sees only Employee self-service navigation', async ({ internPage }) => {
+    // Direct access to Admin /dashboard is strictly blocked
     await internPage.goto('/dashboard');
+    await expect(internPage.getByRole('heading', { name: 'Access Restricted' })).toBeVisible({ timeout: 5000 });
+
+    // Authorized Employee Portal (/employee/dashboard) renders Employee sidebar
+    await internPage.goto('/employee/dashboard');
     const sidebar = internPage.locator('aside');
     await expect(sidebar).toBeVisible();
 
-    // Allowed Tasks
-    await expect(sidebar.locator('a[href="/tasks"]')).toBeVisible();
+    // Allowed self-service navigation
+    await expect(sidebar.getByRole('link', { name: 'Dashboard' })).toBeVisible();
+    await expect(sidebar.locator('a[href="/employee/tasks"]')).toBeVisible();
+    await expect(sidebar.locator('a[href="/employee/leaves"]')).toBeVisible();
 
-    // Forbidden Finance, Organization, System
+    // Faculty-only items must be hidden for EMPLOYEE_INTERN
+    await expect(sidebar.locator('a[href="/employee/batches"]')).toHaveCount(0);
+    await expect(sidebar.locator('a[href="/employee/students"]')).toHaveCount(0);
+
+    // Forbidden Finance, Organization, System items
     await expect(sidebar.locator('a[href="/invoices"]')).toHaveCount(0);
     await expect(sidebar.locator('a[href="/departments"]')).toHaveCount(0);
     await expect(sidebar.locator('a[href="/employees"]')).toHaveCount(0);
@@ -183,5 +211,63 @@ test.describe('Part 14 Stage 3A: Authentication & RBAC Browser E2E Tests', () =>
     await page.goto('/dashboard');
     await page.waitForURL(/\/login/);
     expect(page.url()).toContain('/login');
+  });
+
+  // =========================================================================
+  // 8. LOGIN PORTAL ROLE ISOLATION (FOUNDER + STUDENT REGRESSION)
+  // =========================================================================
+  test('8a. Founder credentials with Student portal rejected cleanly without tokens or dashboard redirect', async ({ page }) => {
+    await page.route('**/api/v1/auth/login', async (route) => {
+      const payload = route.request().postDataJSON();
+      expect(payload.loginAs).toBe('STUDENT');
+      return route.fulfill({
+        status: 403,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: false,
+          statusCode: 403,
+          error: 'Forbidden',
+          message: 'Your account role is not authorized for the selected portal. Please choose your assigned portal.',
+        }),
+      });
+    });
+
+    await page.goto('/login?redirect=%2Fdashboard');
+    await page.selectOption('#login-as', 'STUDENT');
+    await page.fill('#login-email', TEST_PERSONAS.FOUNDER_SUPER_ADMIN.user.email);
+    await page.fill('#login-password', 'ValidPassword123!');
+    await page.click('button[type="submit"]');
+
+    await expect(page.getByRole('alert')).toContainText('not authorized for the selected portal');
+    expect(page.url()).toContain('/login');
+    expect(await page.evaluate(() => sessionStorage.getItem('seg_crm_access_token'))).toBeNull();
+    expect(await page.evaluate(() => localStorage.getItem('seg_crm_refresh_token'))).toBeNull();
+  });
+
+  test('8b. Frontend defense-in-depth blocks redirect and token persistence if API response role violates selected portal', async ({ page }) => {
+    await page.route('**/api/v1/auth/login', async (route) => {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: {
+            user: TEST_PERSONAS.FOUNDER_SUPER_ADMIN.user,
+            tokens: TEST_PERSONAS.FOUNDER_SUPER_ADMIN.tokens,
+            redirectUrl: '/dashboard',
+          },
+        }),
+      });
+    });
+
+    await page.goto('/login?redirect=%2Fdashboard');
+    await page.selectOption('#login-as', 'STUDENT');
+    await page.fill('#login-email', TEST_PERSONAS.FOUNDER_SUPER_ADMIN.user.email);
+    await page.fill('#login-password', 'ValidPassword123!');
+    await page.click('button[type="submit"]');
+
+    await expect(page.getByRole('alert')).toContainText('not authorized for the selected portal');
+    expect(page.url()).toContain('/login');
+    expect(await page.evaluate(() => sessionStorage.getItem('seg_crm_access_token'))).toBeNull();
   });
 });

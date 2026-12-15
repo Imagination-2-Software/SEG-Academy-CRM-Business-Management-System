@@ -10,6 +10,7 @@ import {
   IsInt,
   Min,
   Max,
+  IsUUID,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -157,6 +158,16 @@ export class CreateStudentDto {
   @IsOptional()
   @IsEmail({}, { message: 'Guardian email must be a valid email address.' })
   guardianEmail?: string;
+
+  @ApiPropertyOptional({ description: 'Optional course ID for initial batch enrolment' })
+  @IsOptional()
+  @IsUUID('4', { message: 'courseId must be a valid UUID.' })
+  courseId?: string;
+
+  @ApiPropertyOptional({ description: 'Optional batch ID to enrol the student in (APPLIED until approved)' })
+  @IsOptional()
+  @IsUUID('4', { message: 'batchId must be a valid UUID.' })
+  batchId?: string;
 }
 
 export class UpdateStudentDto {
@@ -280,6 +291,42 @@ export class QueryStudentsDto {
   @IsOptional()
   @IsString()
   country?: string;
+
+  @ApiPropertyOptional({
+    enum: ['PENDING_APPROVAL', 'APPROVED', 'REJECTED'],
+    description: 'Filter by student approval status',
+  })
+  @IsOptional()
+  @IsEnum(['PENDING_APPROVAL', 'APPROVED', 'REJECTED'], {
+    message: 'Invalid approvalStatus filter.',
+  })
+  approvalStatus?: 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED';
+}
+
+export class ApproveStudentDto {
+  @ApiPropertyOptional({
+    example: 'Verified KYC and academic details.',
+    description: 'Optional approval notes',
+    maxLength: 500,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  notes?: string;
+}
+
+export class RejectStudentDto {
+  @ApiProperty({
+    example: 'Incomplete identity documentation provided.',
+    description: 'Reason for rejecting the student registration (min 5 characters)',
+    minLength: 5,
+    maxLength: 500,
+  })
+  @IsString()
+  @IsNotEmpty({ message: 'Rejection reason is required.' })
+  @MinLength(5, { message: 'Rejection reason must be at least 5 characters.' })
+  @MaxLength(500)
+  reason!: string;
 }
 
 export class CreateStudentDocumentDto {

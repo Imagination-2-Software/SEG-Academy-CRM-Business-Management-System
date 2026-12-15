@@ -130,7 +130,7 @@ function ProfileContent() {
         </div>
 
         {/* Tab Navigation */}
-        <div className="flex border-b border-border/80 pb-px">
+        <div className="flex overflow-x-auto border-b border-border/80 pb-px">
           <button
             onClick={() => setActiveTab('profile')}
             className={`flex items-center gap-2 border-b-2 px-4 py-2.5 text-xs font-semibold transition-colors ${

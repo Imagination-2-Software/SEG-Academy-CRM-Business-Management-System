@@ -50,8 +50,11 @@ export class PermissionsGuard implements CanActivate {
       throw new ForbiddenException('Access denied. Insufficient permissions.');
     }
 
-    // FOUNDER_SUPER_ADMIN possesses universal superuser access across all permissions
-    if (user.roles?.includes('FOUNDER_SUPER_ADMIN')) {
+    // FOUNDER_SUPER_ADMIN and ADMIN possess universal superuser access across all permissions
+    if (
+      user.roles?.includes('FOUNDER_SUPER_ADMIN') ||
+      user.roles?.includes('ADMIN')
+    ) {
       return true;
     }
 

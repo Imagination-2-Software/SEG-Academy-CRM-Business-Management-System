@@ -26,6 +26,8 @@ describe('OrganizationService Unit Tests', () => {
   const mockPasswordService = {
     hashPassword: async (pwd: string) => `hashed_${pwd}`,
     verifyPassword: async () => true,
+    generateRandomToken: () => 'raw-invite-token-hex',
+    hashToken: (t: string) => `sha256_${t}`,
   };
 
   it('should list departments with aggregated employee and team counts', async () => {
@@ -221,6 +223,10 @@ describe('OrganizationService Unit Tests', () => {
               internRecordCreated = true;
               return { id: 'intern-new-id', ...data };
             },
+          },
+          employeeInvitationToken: {
+            updateMany: async () => ({ count: 0 }),
+            create: async ({ data }: any) => ({ id: 'inv-1', ...data }),
           },
         };
         return cb(tx);

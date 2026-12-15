@@ -338,7 +338,7 @@ export default function CreateTaskPage() {
                 3. Priority, Timelines & Submission Deliverables
               </h2>
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 {/* Priority */}
                 <div>
                   <label className="block text-xs font-semibold text-foreground mb-1.5">

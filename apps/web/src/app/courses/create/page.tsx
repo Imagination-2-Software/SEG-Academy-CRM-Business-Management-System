@@ -37,8 +37,27 @@ export default function CreateCoursePage() {
     e.preventDefault();
     setErrorMessage(null);
 
-    if (!formData.code || !formData.title) {
-      setErrorMessage('Course code and title are required.');
+    const trimmedCode = formData.code.trim();
+    const trimmedTitle = formData.title.trim();
+    if (!trimmedCode || trimmedCode.length < 2) {
+      setErrorMessage('Course code must be at least 2 characters.');
+      return;
+    }
+    if (!trimmedTitle || trimmedTitle.length < 3) {
+      setErrorMessage('Course title must be at least 3 characters.');
+      return;
+    }
+
+    const durationWeeks = Number(formData.durationWeeks);
+    if (!Number.isInteger(durationWeeks) || durationWeeks < 1 || durationWeeks > 200) {
+      setErrorMessage('Duration must be a whole number between 1 and 200 weeks.');
+      return;
+    }
+
+    const hasCredits = String(formData.totalCredits).trim() !== '';
+    const totalCredits = hasCredits ? Number(formData.totalCredits) : undefined;
+    if (hasCredits && (!Number.isInteger(totalCredits) || (totalCredits as number) < 1)) {
+      setErrorMessage('Total credits must be a whole number of at least 1.');
       return;
     }
 
@@ -46,11 +65,11 @@ export default function CreateCoursePage() {
 
     try {
       await academicService.createCourse({
-        code: formData.code.trim().toUpperCase(),
-        title: formData.title.trim(),
+        code: trimmedCode.toUpperCase(),
+        title: trimmedTitle,
         description: formData.description.trim() || undefined,
-        durationWeeks: Number(formData.durationWeeks),
-        totalCredits: Number(formData.totalCredits) || undefined,
+        durationWeeks,
+        totalCredits,
         baseFee: Number(formData.baseFee),
         currency: formData.currency,
       });

@@ -471,7 +471,7 @@ export default function CreateInvoicePage() {
                         />
                       </div>
 
-                      <div className="w-20">
+                      <div className="w-full sm:w-20">
                         <label htmlFor={`line-item-qty-${it.id}`} className="mb-1 block text-[11px] font-semibold text-muted-foreground">
                           Qty
                         </label>
@@ -488,7 +488,7 @@ export default function CreateInvoicePage() {
                         />
                       </div>
 
-                      <div className="w-28">
+                      <div className="w-full sm:w-28">
                         <label htmlFor={`line-item-price-${it.id}`} className="mb-1 block text-[11px] font-semibold text-muted-foreground">
                           Unit Rate (₹)
                         </label>
@@ -506,7 +506,7 @@ export default function CreateInvoicePage() {
                         />
                       </div>
 
-                      <div className="w-24">
+                      <div className="w-full sm:w-24">
                         <label htmlFor={`line-item-tax-${it.id}`} className="mb-1 block text-[11px] font-semibold text-muted-foreground">
                           GST %
                         </label>
@@ -525,7 +525,7 @@ export default function CreateInvoicePage() {
                         </select>
                       </div>
 
-                      <div className="w-28 text-right">
+                      <div className="w-full sm:w-28 text-left sm:text-right">
                         <span className="mb-1 block text-[11px] font-semibold text-muted-foreground">
                           Amount
                         </span>

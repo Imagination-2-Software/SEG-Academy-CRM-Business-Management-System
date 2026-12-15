@@ -4,11 +4,17 @@ import {
   Post,
   Body,
   Req,
+  Res,
+  Optional,
   HttpCode,
   HttpStatus,
+  ForbiddenException,
+  UnauthorizedException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
-import { Request } from 'express';
+import { Request, Response } from 'express';
+import { REFRESH_COOKIE_NAME, buildRefreshCookieOptions } from './cookie.config';
 import { AuthService, AuthResponse, AuthTokens } from './auth.service';
 import { PasswordResetService, GenericActionResponse } from './password-reset.service';
 import { LoginDto, RefreshTokenDto, LogoutDto } from './dto/auth.dto';
@@ -21,6 +27,7 @@ import {
 } from './dto/password-reset.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { InviteStudentDto, ActivateStudentDto } from './dto/student-invitation.dto';
+import { ActivateEmployeeDto } from './dto/employee-activation.dto';
 import { Public, CurrentUser, AuthenticatedUser, Roles } from './decorators/auth.decorators';
 import { RateLimit } from '../common/rate-limiting/rate-limit.decorator';
 
@@ -30,7 +37,31 @@ export class AuthController {
   constructor(
     private readonly authService: AuthService,
     private readonly passwordResetService: PasswordResetService,
+    @Optional() private readonly configService?: ConfigService,
   ) {}
+
+  private isProduction(): boolean {
+    return (
+      (this.configService?.get<string>('NODE_ENV') || process.env.NODE_ENV) ===
+      'production'
+    );
+  }
+
+  private assertTrustedOrigin(req: Request): void {
+    const rawCors =
+      this.configService?.get<string>('CORS_ORIGIN') ||
+      process.env.CORS_ORIGIN ||
+      'http://localhost:3000';
+    const allowedOrigins = rawCors
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const originHeader = req.headers.origin as string | undefined;
+    if (!originHeader || !allowedOrigins.includes(originHeader)) {
+      throw new ForbiddenException('Untrusted or missing request Origin.');
+    }
+  }
 
   @Public()
   @RateLimit({ limit: 5, ttlSeconds: 60, name: 'auth:setup-status', keyPrefix: 'auth_setup_status' })
@@ -67,16 +98,25 @@ export class AuthController {
   @ApiOperation({ summary: 'Authenticate user and issue access and refresh tokens' })
   @ApiResponse({ status: 200, description: 'Authentication successful' })
   @ApiResponse({ status: 401, description: 'Invalid email or password' })
+  @ApiResponse({ status: 403, description: 'Forbidden: database role is not authorized for selected Login As portal' })
   @ApiResponse({ status: 429, description: 'Too many login attempts. Rate limit exceeded.' })
   async login(
     @Body() dto: LoginDto,
     @Req() req: Request,
-  ): Promise<AuthResponse> {
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<Omit<AuthResponse, 'tokens'> & { tokens: Omit<AuthTokens, 'refreshToken'> }> {
     const metadata = {
       userAgent: req.headers['user-agent'] as string | undefined,
       ipAddress: req.ip || (req.socket?.remoteAddress as string | undefined),
     };
-    return this.authService.login(dto, metadata);
+    const result = await this.authService.login(dto, metadata);
+    res.cookie(
+      REFRESH_COOKIE_NAME,
+      result.tokens.refreshToken,
+      buildRefreshCookieOptions(this.isProduction()),
+    );
+    const { refreshToken: _omitted, ...safeTokens } = result.tokens;
+    return { ...result, tokens: safeTokens };
   }
 
   @Public()
@@ -89,14 +129,27 @@ export class AuthController {
   @ApiResponse({ status: 403, description: 'Refresh token reuse/replay detected' })
   @ApiResponse({ status: 429, description: 'Too many refresh requests. Rate limit exceeded.' })
   async refresh(
-    @Body() dto: RefreshTokenDto,
+    @Body() _dto: RefreshTokenDto,
     @Req() req: Request,
-  ): Promise<AuthTokens> {
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<Omit<AuthTokens, 'refreshToken'>> {
+    this.assertTrustedOrigin(req);
+    const cookieToken = req.cookies?.[REFRESH_COOKIE_NAME] as string | undefined;
+    if (!cookieToken) {
+      throw new UnauthorizedException('Missing refresh token cookie.');
+    }
     const metadata = {
       userAgent: req.headers['user-agent'] as string | undefined,
       ipAddress: req.ip || (req.socket?.remoteAddress as string | undefined),
     };
-    return this.authService.refreshTokens(dto.refreshToken, metadata);
+    const tokens = await this.authService.refreshTokens(cookieToken, metadata);
+    res.cookie(
+      REFRESH_COOKIE_NAME,
+      tokens.refreshToken,
+      buildRefreshCookieOptions(this.isProduction()),
+    );
+    const { refreshToken: _omitted, ...safeTokens } = tokens;
+    return safeTokens;
   }
 
   @Public()
@@ -104,8 +157,37 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Revoke active refresh token session' })
   @ApiResponse({ status: 200, description: 'Logged out successfully' })
-  async logout(@Body() dto: LogoutDto): Promise<{ success: boolean; message: string }> {
-    return this.authService.logout(dto.refreshToken);
+  async logout(
+    @Body() _dto: LogoutDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<{ success: boolean; message: string }> {
+    this.assertTrustedOrigin(req);
+    const cookieToken = (req.cookies?.[REFRESH_COOKIE_NAME] as string | undefined) || '';
+    const result = await this.authService.logout(cookieToken);
+    const clearOpts = buildRefreshCookieOptions(this.isProduction());
+    delete clearOpts.maxAge;
+    res.clearCookie(REFRESH_COOKIE_NAME, clearOpts);
+    return result;
+  }
+
+  @Get('me')
+  @ApiOperation({ summary: 'Retrieve authenticated user profile, role, and permissions' })
+  @ApiResponse({ status: 200, description: 'Authenticated user profile' })
+  @ApiResponse({ status: 401, description: 'Unauthorized' })
+  getMe(@CurrentUser() actor: AuthenticatedUser) {
+    const roleCode = actor.roles?.[0] || 'EMPLOYEE';
+    return {
+      id: actor.userId,
+      email: actor.email,
+      fullName: actor.fullName || actor.email,
+      role: {
+        code: roleCode,
+        name: roleCode.replace(/_/g, ' '),
+      },
+      permissions: actor.permissions || [],
+      employmentType: actor.employmentType,
+    };
   }
 
   @Public()
@@ -240,5 +322,63 @@ export class AuthController {
       ipAddress: req.ip || (req.socket?.remoteAddress as string | undefined),
     };
     return this.authService.activateStudent(dto, metadata);
+  }
+
+  @Public()
+  @RateLimit({ limit: 5, ttlSeconds: 60, name: 'auth:employee-activate', keyPrefix: 'auth_activate_emp' })
+  @Post('employee/activate')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Activate invited employee account via single-use invitation token and set password',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Employee password set; account transitioned to PENDING_APPROVAL',
+  })
+  @ApiResponse({ status: 401, description: 'Invalid, expired, or already-used invitation token' })
+  @ApiResponse({ status: 403, description: 'Account rejected or ineligible for activation' })
+  async activateEmployee(
+    @Body() dto: ActivateEmployeeDto,
+    @Req() req: Request,
+  ): Promise<{
+    success: boolean;
+    status: string;
+    approvalStatus: string;
+    message: string;
+  }> {
+    const metadata = {
+      userAgent: req.headers['user-agent'] as string | undefined,
+      ipAddress: req.ip || (req.socket?.remoteAddress as string | undefined),
+    };
+    return this.authService.activateEmployee(dto, metadata);
+  }
+
+  @Public()
+  @RateLimit({ limit: 5, ttlSeconds: 60 })
+  @Post('student/activate')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Activate approved student account via single-use invitation token and set password',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Student password set; account transitioned to ACTIVE',
+  })
+  @ApiResponse({ status: 401, description: 'Invalid, expired, or already-used invitation token' })
+  @ApiResponse({ status: 403, description: 'Account not approved or ineligible for activation' })
+  async activateStudentAccount(
+    @Body() dto: ActivateEmployeeDto,
+    @Req() req: Request,
+  ): Promise<{
+    success: boolean;
+    status: string;
+    approvalStatus: string;
+    message: string;
+  }> {
+    const metadata = {
+      userAgent: req.headers['user-agent'] as string | undefined,
+      ipAddress: req.ip || (req.socket?.remoteAddress as string | undefined),
+    };
+    return this.authService.activateStudentAccount(dto, metadata);
   }
 }

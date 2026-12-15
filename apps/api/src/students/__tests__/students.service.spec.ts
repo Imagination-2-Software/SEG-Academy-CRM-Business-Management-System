@@ -451,17 +451,29 @@ describe('StudentsService Unit Tests', () => {
   });
 
   test('16. streamDocument - Successfully streams valid student document with audit log', async () => {
-    // stu-uuid-1 has doc-uuid-1 in mockPrisma
-    const streamed = await service.streamDocument(
-      'stu-uuid-1',
-      'doc-uuid-1',
-      undefined,
-      mockActor,
-    );
+    const { DocumentStorageService } = await import('../document-storage.service');
+    const originalGetFile = DocumentStorageService.prototype.getFile;
+    DocumentStorageService.prototype.getFile = async () => ({
+      buffer: Buffer.from('%PDF-1.4'),
+      mimeType: 'application/pdf',
+      fileName: 'test.pdf',
+      fileSizeBytes: 8,
+    } as any);
+    try {
+      // stu-uuid-1 has doc-uuid-1 in mockPrisma
+      const streamed = await service.streamDocument(
+        'stu-uuid-1',
+        'doc-uuid-1',
+        undefined,
+        mockActor,
+      );
 
-    assert.ok(streamed.buffer);
-    assert.equal(streamed.documentName, 'transcript.pdf');
-    assert.equal(streamed.mimeType, 'application/pdf');
+      assert.ok(streamed.buffer);
+      assert.equal(streamed.documentName, 'transcript.pdf');
+      assert.equal(streamed.mimeType, 'application/pdf');
+    } finally {
+      DocumentStorageService.prototype.getFile = originalGetFile;
+    }
   });
 
   test('17. streamDocument - Rejects cross-student document access attempt', async () => {

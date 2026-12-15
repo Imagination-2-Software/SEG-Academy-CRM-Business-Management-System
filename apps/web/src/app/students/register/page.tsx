@@ -1,14 +1,17 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { AppShell } from '@/components/layout';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from '@/components/ui/card';
 import { studentsService } from '@/lib/api/students';
+import { academicService, CourseSummary, BatchSummary } from '@/lib/api/academic';
 import { ApiClientError } from '@/lib/api/client';
+import { INDIA_STATES_AND_CITIES, INDIAN_STATES } from '@/lib/data/india-locations';
 import { ArrowLeft, Save, AlertCircle, CheckCircle2 } from 'lucide-react';
 
 export default function RegisterStudentPage() {
@@ -34,7 +37,35 @@ export default function RegisterStudentPage() {
     guardianName: '',
     guardianPhone: '',
     guardianEmail: '',
+    courseId: '',
+    batchId: '',
   });
+
+  const [courses, setCourses] = useState<CourseSummary[]>([]);
+  const [batches, setBatches] = useState<BatchSummary[]>([]);
+  const [loadingBatches, setLoadingBatches] = useState(false);
+
+  useEffect(() => {
+    academicService
+      .listCourses({ isActive: true, limit: 100 })
+      .then((res) => setCourses(res.data || []))
+      .catch(() => setCourses([]));
+  }, []);
+
+  useEffect(() => {
+    if (!formData.courseId) {
+      setBatches([]);
+      return;
+    }
+    setLoadingBatches(true);
+    academicService
+      .listBatches({ courseId: formData.courseId, limit: 100 })
+      .then((res) =>
+        setBatches((res.data || []).filter((b) => b.status !== 'CANCELLED')),
+      )
+      .catch(() => setBatches([]))
+      .finally(() => setLoadingBatches(false));
+  }, [formData.courseId]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     setFormData((prev) => ({
@@ -72,6 +103,8 @@ export default function RegisterStudentPage() {
         guardianName: formData.guardianName || undefined,
         guardianPhone: formData.guardianPhone || undefined,
         guardianEmail: formData.guardianEmail || undefined,
+        courseId: formData.courseId || undefined,
+        batchId: formData.batchId || undefined,
       };
 
       const newStudent = await studentsService.registerStudent(payload);
@@ -247,25 +280,39 @@ export default function RegisterStudentPage() {
                     <label htmlFor="student-city" className="text-xs font-semibold text-foreground">
                       City
                     </label>
-                    <Input
+                    <SearchableSelect
                       id="student-city"
-                      name="city"
-                      placeholder="XYZ"
                       value={formData.city}
-                      onChange={handleChange}
+                      onChange={(val) =>
+                        setFormData((prev) => ({
+                          ...prev,
+                          city: val,
+                        }))
+                      }
+                      options={formData.state ? INDIA_STATES_AND_CITIES[formData.state] || [] : []}
+                      disabled={!formData.state}
+                      placeholder={formData.state ? 'Select city...' : 'Select State first'}
+                      searchPlaceholder="Search city..."
                     />
                   </div>
 
                   <div className="space-y-1">
                     <label htmlFor="student-state" className="text-xs font-semibold text-foreground">
-                      State / Province
+                      State / UT
                     </label>
-                    <Input
+                    <SearchableSelect
                       id="student-state"
-                      name="state"
-                      placeholder="XYZ"
                       value={formData.state}
-                      onChange={handleChange}
+                      onChange={(val) =>
+                        setFormData((prev) => ({
+                          ...prev,
+                          state: val,
+                          city: '',
+                        }))
+                      }
+                      options={INDIAN_STATES}
+                      placeholder="Select state / UT..."
+                      searchPlaceholder="Search state or UT..."
                     />
                   </div>
 
@@ -354,6 +401,69 @@ export default function RegisterStudentPage() {
                       value={formData.emergencyContact}
                       onChange={handleChange}
                     />
+                  </div>
+                </div>
+              </div>
+
+              {/* Section 4: Course & Batch Enrollment */}
+              <div>
+                <h3 className="text-sm font-semibold text-seg-plum mb-3 border-b border-border pb-1">
+                  4. Course &amp; Batch Enrollment (Optional)
+                </h3>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <label htmlFor="student-course" className="text-xs font-semibold text-foreground">
+                      Course
+                    </label>
+                    <select
+                      id="student-course"
+                      name="courseId"
+                      value={formData.courseId}
+                      onChange={(e) =>
+                        setFormData((prev) => ({
+                          ...prev,
+                          courseId: e.target.value,
+                          batchId: '',
+                        }))
+                      }
+                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground"
+                    >
+                      <option value="">Select a course...</option>
+                      {courses.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.code} — {c.title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label htmlFor="student-batch" className="text-xs font-semibold text-foreground">
+                      Batch
+                    </label>
+                    <select
+                      id="student-batch"
+                      name="batchId"
+                      value={formData.batchId}
+                      onChange={handleChange}
+                      disabled={!formData.courseId || loadingBatches}
+                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <option value="">
+                        {!formData.courseId
+                          ? 'Select Course first'
+                          : loadingBatches
+                            ? 'Loading batches...'
+                            : batches.length === 0
+                              ? 'No active batches for this course'
+                              : 'Select a batch...'}
+                      </option>
+                      {batches.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.batchCode} — {b.name}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
               </div>

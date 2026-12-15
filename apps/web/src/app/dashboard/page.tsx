@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { AppShell } from '@/components/layout';
+import { HrAccountRequestsPanel } from '@/components/admin/hr-account-requests-panel';
 import { useAuth } from '@/lib/auth';
 import { apiClient } from '@/lib/api';
 import {
@@ -80,7 +81,7 @@ export default function DashboardPage() {
   };
 
   return (
-    <AppShell>
+    <AppShell allowedRoles={['FOUNDER_SUPER_ADMIN', 'ADMIN']}>
       <div className="space-y-6 max-w-7xl mx-auto">
         {/* Page Header */}
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between pb-3 border-b border-border/70">
@@ -347,6 +348,9 @@ export default function DashboardPage() {
             </div>
           </div>
         </div>
+
+        {/* Admin-only HR Account Requests Panel */}
+        <HrAccountRequestsPanel />
       </div>
     </AppShell>
   );

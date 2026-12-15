@@ -13,19 +13,23 @@ import {
   Max,
 } from 'class-validator';
 import { Type } from 'class-transformer';
-import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
-import { EmploymentType, AccountStatus, InternshipStatus } from '@seg/database';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import {
+  EmploymentType,
+  AccountStatus,
+  EmployeeApprovalStatus,
+} from '@seg/database';
 
 export class CreateEmployeeDto {
-  @ApiProperty({
+  @ApiPropertyOptional({
     example: 'EMP-010',
-    description: 'Unique employee code identifier',
+    description: 'Unique employee code identifier (auto-generated if omitted)',
   })
+  @IsOptional()
   @IsString({ message: 'employeeCode must be a string.' })
-  @IsNotEmpty({ message: 'employeeCode is required.' })
   @MinLength(2, { message: 'employeeCode must be at least 2 characters.' })
   @MaxLength(30, { message: 'employeeCode cannot exceed 30 characters.' })
-  employeeCode!: string;
+  employeeCode?: string;
 
   @ApiProperty({
     example: 'Jane Doe',
@@ -198,6 +202,29 @@ export class UpdateEmployeeDto {
   phoneNumber?: string;
 }
 
+export class ApproveEmployeeDto {
+  @ApiPropertyOptional({
+    example: 'Verified identity documents and employment offer.',
+    description: 'Optional approval remarks logged in audit history',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  notes?: string;
+}
+
+export class RejectEmployeeDto {
+  @ApiProperty({
+    example: 'Incomplete background verification documents.',
+    description: 'Mandatory reason explaining why the employee onboarding request was rejected',
+  })
+  @IsString({ message: 'reason must be a string.' })
+  @IsNotEmpty({ message: 'Rejection reason is required.' })
+  @MinLength(5, { message: 'Rejection reason must be at least 5 characters long.' })
+  @MaxLength(500, { message: 'Rejection reason cannot exceed 500 characters.' })
+  reason!: string;
+}
+
 export class UpdateEmployeeStatusDto {
   @ApiProperty({
     enum: AccountStatus,
@@ -205,7 +232,8 @@ export class UpdateEmployeeStatusDto {
     description: 'Updated user account status',
   })
   @IsEnum(AccountStatus, {
-    message: 'status must be one of: ACTIVE, INACTIVE, SUSPENDED, INVITED',
+    message:
+      'status must be one of: ACTIVE, INACTIVE, SUSPENDED, INVITED, PENDING_APPROVAL, REJECTED',
   })
   @IsNotEmpty({ message: 'status is required.' })
   status!: AccountStatus;
@@ -251,4 +279,9 @@ export class QueryEmployeesDto {
   @IsOptional()
   @IsEnum(AccountStatus)
   status?: AccountStatus;
+
+  @ApiPropertyOptional({ enum: EmployeeApprovalStatus, description: 'Filter by approval workflow status' })
+  @IsOptional()
+  @IsEnum(EmployeeApprovalStatus)
+  approvalStatus?: EmployeeApprovalStatus;
 }

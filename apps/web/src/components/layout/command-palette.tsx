@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
+import { useAuth } from '@/lib/auth';
 import {
   Search,
   LayoutDashboard,
@@ -29,31 +30,39 @@ interface SearchItem {
   subtitle?: string;
   href: string;
   icon: any;
+  requiredRoles?: string[];
+  requiredPermission?: string;
 }
 
 const SEARCH_ITEMS: SearchItem[] = [
+  // Student Portal Navigation
+  { id: 'stu-dash', title: 'Student Dashboard', category: 'Navigation', subtitle: 'Your enrolled courses & summary', href: '/student/dashboard', icon: LayoutDashboard, requiredRoles: ['STUDENT'] },
+  { id: 'stu-courses', title: 'My Courses', category: 'Navigation', subtitle: 'Enrolled batches & course details', href: '/student/courses', icon: BookOpen, requiredRoles: ['STUDENT'] },
+  { id: 'stu-assignments', title: 'My Assignments', category: 'Navigation', subtitle: 'View & submit coursework', href: '/student/assignments', icon: CheckSquare, requiredRoles: ['STUDENT'] },
+  { id: 'stu-finances', title: 'My Finances', category: 'Navigation', subtitle: 'Invoices & payment history', href: '/student/finances', icon: Receipt, requiredRoles: ['STUDENT'] },
+
   // Navigation
-  { id: 'nav-dash', title: 'Main Dashboard', category: 'Navigation', subtitle: 'Executive overview & operations', href: '/dashboard', icon: LayoutDashboard },
-  { id: 'nav-students', title: 'Student Directory', category: 'Navigation', subtitle: 'Manage student records & KYC', href: '/students', icon: GraduationCap },
-  { id: 'nav-courses', title: 'Courses & Batches', category: 'Navigation', subtitle: 'Academic offerings & schedules', href: '/courses', icon: BookOpen },
-  { id: 'nav-invoices', title: 'Invoices & Billing', category: 'Navigation', subtitle: 'Tax invoices & receivables', href: '/invoices', icon: Receipt },
-  { id: 'nav-payments', title: 'Payment Ledger', category: 'Navigation', subtitle: 'Bank & UPI payment transactions', href: '/payments', icon: CreditCard },
-  { id: 'nav-depts', title: 'Departments & Divisions', category: 'Navigation', subtitle: 'Institutional organization', href: '/departments', icon: Building2 },
-  { id: 'nav-teams', title: 'Teams Directory', category: 'Navigation', subtitle: 'Functional operational teams', href: '/teams', icon: Users },
-  { id: 'nav-employees', title: 'Staff & Employees', category: 'Navigation', subtitle: 'Employee dossiers & HR', href: '/employees', icon: UserSquare2 },
-  { id: 'nav-users', title: 'User Management', category: 'Navigation', subtitle: 'RBAC identity & credentials', href: '/users', icon: Users },
-  { id: 'nav-tasks', title: 'Tasks & Reviews', category: 'Navigation', subtitle: 'Delegation & submissions', href: '/tasks', icon: CheckSquare },
+  { id: 'nav-dash', title: 'Main Dashboard', category: 'Navigation', subtitle: 'Executive overview & operations', href: '/dashboard', icon: LayoutDashboard, requiredRoles: ['FOUNDER_SUPER_ADMIN', 'ADMIN'] },
+  { id: 'nav-students', title: 'Student Directory', category: 'Navigation', subtitle: 'Manage student records & KYC', href: '/students', icon: GraduationCap, requiredPermission: 'students:read' },
+  { id: 'nav-courses', title: 'Courses & Batches', category: 'Navigation', subtitle: 'Academic offerings & schedules', href: '/courses', icon: BookOpen, requiredPermission: 'courses:read' },
+  { id: 'nav-invoices', title: 'Invoices & Billing', category: 'Navigation', subtitle: 'Tax invoices & receivables', href: '/invoices', icon: Receipt, requiredRoles: ['FOUNDER_SUPER_ADMIN', 'ADMIN', 'FINANCE_MANAGER'], requiredPermission: 'invoices:read' },
+  { id: 'nav-payments', title: 'Payment Ledger', category: 'Navigation', subtitle: 'Bank & UPI payment transactions', href: '/payments', icon: CreditCard, requiredRoles: ['FOUNDER_SUPER_ADMIN', 'ADMIN', 'FINANCE_MANAGER'], requiredPermission: 'payments:read' },
+  { id: 'nav-depts', title: 'Departments & Divisions', category: 'Navigation', subtitle: 'Institutional organization', href: '/departments', icon: Building2, requiredRoles: ['FOUNDER_SUPER_ADMIN', 'ADMIN', 'HR_MANAGER'], requiredPermission: 'users:read' },
+  { id: 'nav-teams', title: 'Teams Directory', category: 'Navigation', subtitle: 'Functional operational teams', href: '/teams', icon: Users, requiredRoles: ['FOUNDER_SUPER_ADMIN', 'ADMIN', 'HR_MANAGER'], requiredPermission: 'users:read' },
+  { id: 'nav-employees', title: 'Staff & Employees', category: 'Navigation', subtitle: 'Employee dossiers & HR', href: '/employees', icon: UserSquare2, requiredRoles: ['FOUNDER_SUPER_ADMIN', 'ADMIN', 'HR_MANAGER'], requiredPermission: 'users:read' },
+  { id: 'nav-users', title: 'User Management', category: 'Navigation', subtitle: 'RBAC identity & credentials', href: '/users', icon: Users, requiredRoles: ['FOUNDER_SUPER_ADMIN', 'ADMIN'], requiredPermission: 'users:read' },
+  { id: 'nav-tasks', title: 'Tasks & Reviews', category: 'Navigation', subtitle: 'Delegation & submissions', href: '/tasks', icon: CheckSquare, requiredPermission: 'tasks:read' },
   { id: 'nav-notifs', title: 'Notifications Center', category: 'Navigation', subtitle: 'Live system alerts & updates', href: '/notifications', icon: Bell },
-  { id: 'nav-reports', title: 'Reports & Analytics', category: 'Navigation', subtitle: 'Financial & enrollment trends', href: '/reports', icon: BarChart3 },
-  { id: 'nav-audit', title: 'Security & Audit Logs', category: 'Navigation', subtitle: 'Cryptographic access audit', href: '/audit-logs', icon: ShieldAlert },
+  { id: 'nav-reports', title: 'Reports & Analytics', category: 'Navigation', subtitle: 'Financial & enrollment trends', href: '/reports', icon: BarChart3, requiredRoles: ['FOUNDER_SUPER_ADMIN', 'ADMIN', 'FINANCE_MANAGER'] },
+  { id: 'nav-audit', title: 'Security & Audit Logs', category: 'Navigation', subtitle: 'Cryptographic access audit', href: '/audit-logs', icon: ShieldAlert, requiredRoles: ['FOUNDER_SUPER_ADMIN'] },
 
   // Quick Actions
-  { id: 'act-register-student', title: 'Register New Student', category: 'Quick Actions', subtitle: 'KYC onboarding & application', href: '/students/register', icon: Plus },
-  { id: 'act-create-invoice', title: 'Generate Tax Invoice', category: 'Quick Actions', subtitle: 'Tuition invoice for student', href: '/invoices/create', icon: Plus },
-  { id: 'act-new-batch', title: 'Schedule Batch Cohort', category: 'Quick Actions', subtitle: 'Intake dates & seat capacity', href: '/batches/create', icon: Plus },
-  { id: 'act-new-course', title: 'Create Course Offering', category: 'Quick Actions', subtitle: 'Curriculum & tuition fee', href: '/courses/create', icon: Plus },
-  { id: 'act-delegate-task', title: 'Delegate Operational Task', category: 'Quick Actions', subtitle: 'Assign duty to staff member', href: '/tasks/create', icon: Plus },
-  { id: 'act-onboard-staff', title: 'Onboard Employee', category: 'Quick Actions', subtitle: 'Create employee record', href: '/employees/create', icon: Plus },
+  { id: 'act-register-student', title: 'Register New Student', category: 'Quick Actions', subtitle: 'KYC onboarding & application', href: '/students/register', icon: Plus, requiredPermission: 'students:create' },
+  { id: 'act-create-invoice', title: 'Generate Tax Invoice', category: 'Quick Actions', subtitle: 'Tuition invoice for student', href: '/invoices/create', icon: Plus, requiredRoles: ['FOUNDER_SUPER_ADMIN', 'ADMIN', 'FINANCE_MANAGER'], requiredPermission: 'invoices:create' },
+  { id: 'act-new-batch', title: 'Schedule Batch Cohort', category: 'Quick Actions', subtitle: 'Intake dates & seat capacity', href: '/batches/create', icon: Plus, requiredPermission: 'batches:create' },
+  { id: 'act-new-course', title: 'Create Course Offering', category: 'Quick Actions', subtitle: 'Curriculum & tuition fee', href: '/courses/create', icon: Plus, requiredPermission: 'courses:create' },
+  { id: 'act-delegate-task', title: 'Delegate Operational Task', category: 'Quick Actions', subtitle: 'Assign duty to staff member', href: '/tasks/create', icon: Plus, requiredPermission: 'tasks:create' },
+  { id: 'act-onboard-staff', title: 'Onboard Employee', category: 'Quick Actions', subtitle: 'Create employee record', href: '/employees/create', icon: Plus, requiredRoles: ['FOUNDER_SUPER_ADMIN', 'ADMIN', 'HR_MANAGER'], requiredPermission: 'users:create' },
 ];
 
 interface CommandPaletteProps {
@@ -63,6 +72,7 @@ interface CommandPaletteProps {
 
 export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
   const router = useRouter();
+  const { hasRole, hasPermission } = useAuth();
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -76,15 +86,20 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
   }, [isOpen]);
 
   const filteredItems = React.useMemo(() => {
-    if (!query.trim()) return SEARCH_ITEMS;
+    const authorized = SEARCH_ITEMS.filter((item) => {
+      if (item.requiredRoles && !hasRole(item.requiredRoles)) return false;
+      if (item.requiredPermission && !hasPermission(item.requiredPermission)) return false;
+      return true;
+    });
+    if (!query.trim()) return authorized;
     const q = query.toLowerCase();
-    return SEARCH_ITEMS.filter(
+    return authorized.filter(
       (item) =>
         item.title.toLowerCase().includes(q) ||
         item.category.toLowerCase().includes(q) ||
         (item.subtitle && item.subtitle.toLowerCase().includes(q))
     );
-  }, [query]);
+  }, [query, hasRole, hasPermission]);
 
   // Handle keyboard navigation
   useEffect(() => {
@@ -116,7 +131,10 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-20 bg-black/50 p-4 backdrop-blur-xs animate-in fade-in duration-150">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-start justify-center pt-20 bg-black/50 p-4 backdrop-blur-xs animate-in fade-in duration-150"
+    >
       <div
         className="relative w-full max-w-xl rounded-xl border border-border bg-card shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150"
         onClick={(e) => e.stopPropagation()}
@@ -143,9 +161,15 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
               <X className="h-3.5 w-3.5" />
             </button>
           )}
-          <kbd className="hidden sm:inline-block rounded border border-border bg-background px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground">
-            ESC
-          </kbd>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close navigation"
+            title="Close navigation"
+            className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-seg-plum"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
 
         {/* Results List */}

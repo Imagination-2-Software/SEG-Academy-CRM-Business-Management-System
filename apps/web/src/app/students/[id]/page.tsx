@@ -1,13 +1,15 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { AppShell } from '@/components/layout';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Badge } from '@/components/ui/badge';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card';
 import { studentsService, StudentSummary, UpdateStudentPayload } from '@/lib/api/students';
+import { AssignBatchModal } from '@/components/students/assign-batch-modal';
 import { useAuth } from '@/lib/auth';
 import {
   ArrowLeft,
@@ -32,12 +34,24 @@ import {
   Shield,
   Eye,
   ExternalLink,
+  Layers,
 } from 'lucide-react';
 
 export default function StudentDetailsPage() {
-  const { hasPermission } = useAuth();
+  const { hasPermission, hasRole } = useAuth();
   const params = useParams();
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const studentId = params.id as string;
+
+  const rawTab = searchParams.get('tab');
+  const [isAssignBatchOpen, setIsAssignBatchOpen] = useState(false);
+  const activeTab: 'overview' | 'documents' | 'kyc' =
+    rawTab === 'documents' || rawTab === 'kyc' ? rawTab : 'overview';
+
+  const handleTabChange = (tab: 'overview' | 'documents' | 'kyc') => {
+    router.replace(`/students/${studentId}?tab=${tab}`, { scroll: false });
+  };
 
   const [student, setStudent] = useState<StudentSummary | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -86,6 +100,13 @@ export default function StudentDetailsPage() {
 
   const canUpdateStudent = hasPermission('students:update');
   const canVerifyDocuments = hasPermission('students:update') || hasPermission('students:verify');
+  const canApproveOrManage = hasRole(['FOUNDER_SUPER_ADMIN', 'ADMIN']);
+
+  const [approvalBusy, setApprovalBusy] = useState(false);
+  const [showRejectBox, setShowRejectBox] = useState(false);
+  const [rejectReason, setRejectReason] = useState('');
+  const [activationLink, setActivationLink] = useState<string | null>(null);
+  const [approvalFeedback, setApprovalFeedback] = useState<string | null>(null);
 
   const fetchStudent = useCallback(async () => {
     setIsLoading(true);
@@ -320,6 +341,66 @@ export default function StudentDetailsPage() {
     setPreviewError(null);
   };
 
+  const handleApproveStudent = async () => {
+    if (!student) return;
+    setApprovalBusy(true);
+    setErrorMessage(null);
+    setApprovalFeedback(null);
+    try {
+      const updated = await studentsService.approveStudent(student.id);
+      setStudent(updated);
+      if (updated.invitation?.activationPath && typeof window !== 'undefined') {
+        setActivationLink(`${window.location.origin}${updated.invitation.activationPath}`);
+      }
+      setApprovalFeedback('Student approved and activation link generated.');
+    } catch (err: any) {
+      setErrorMessage(err.message || 'Failed to approve student.');
+    } finally {
+      setApprovalBusy(false);
+    }
+  };
+
+  const handleRejectStudent = async () => {
+    if (!student) return;
+    if (rejectReason.trim().length < 5) {
+      setErrorMessage('Rejection reason must be at least 5 characters.');
+      return;
+    }
+    setApprovalBusy(true);
+    setErrorMessage(null);
+    setApprovalFeedback(null);
+    try {
+      const updated = await studentsService.rejectStudent(student.id, rejectReason.trim());
+      setStudent(updated);
+      setShowRejectBox(false);
+      setRejectReason('');
+      setActivationLink(null);
+      setApprovalFeedback('Student registration rejected.');
+    } catch (err: any) {
+      setErrorMessage(err.message || 'Failed to reject student.');
+    } finally {
+      setApprovalBusy(false);
+    }
+  };
+
+  const handleResendInvitation = async () => {
+    if (!student) return;
+    setApprovalBusy(true);
+    setErrorMessage(null);
+    setApprovalFeedback(null);
+    try {
+      const res = await studentsService.resendStudentInvitation(student.id);
+      if (res.activationPath && typeof window !== 'undefined') {
+        setActivationLink(`${window.location.origin}${res.activationPath}`);
+      }
+      setApprovalFeedback(res.message || 'Activation link regenerated.');
+    } catch (err: any) {
+      setErrorMessage(err.message || 'Failed to resend activation link.');
+    } finally {
+      setApprovalBusy(false);
+    }
+  };
+
   if (isLoading) {
     return (
       <AppShell requiredPermission="students:read">
@@ -348,6 +429,127 @@ export default function StudentDetailsPage() {
   return (
     <AppShell requiredPermission="students:read">
       <div className="space-y-6 max-w-7xl mx-auto">
+        {/* Onboarding & Approval Banner */}
+        <Card className="border-border/70 shadow-xs">
+          <CardContent className="p-4 flex flex-col gap-3">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Onboarding &amp; Approval
+                  </span>
+                  <Badge
+                    variant={
+                      student.approvalStatus === 'APPROVED'
+                        ? 'success'
+                        : student.approvalStatus === 'REJECTED'
+                          ? 'destructive'
+                          : 'warning'
+                    }
+                  >
+                    {student.approvalStatus === 'APPROVED'
+                      ? 'Approved'
+                      : student.approvalStatus === 'REJECTED'
+                        ? 'Rejected'
+                        : 'Pending Approval'}
+                  </Badge>
+                  {student.activatedAt && (
+                    <Badge variant="success">Account Active</Badge>
+                  )}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {student.approvedBy
+                    ? `Reviewed by ${student.approvedBy.fullName}${student.approvedAt ? ` on ${new Date(student.approvedAt).toLocaleDateString()}` : ''}`
+                    : 'Awaiting Founder/Admin review before account activation.'}
+                </p>
+                {student.rejectionReason && (
+                  <p className="text-xs text-destructive font-medium">
+                    Rejection Reason: {student.rejectionReason}
+                  </p>
+                )}
+              </div>
+
+              {canApproveOrManage && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setIsAssignBatchOpen(true)}
+                    className="gap-1.5"
+                  >
+                    <Layers className="h-3.5 w-3.5" />
+                    Assign Batch
+                  </Button>
+                  {(!student.approvalStatus || student.approvalStatus === 'PENDING_APPROVAL') && (
+                    <>
+                      <Button
+                        size="sm"
+                        disabled={approvalBusy}
+                        onClick={handleApproveStudent}
+                        className="bg-emerald-600 hover:bg-emerald-700 text-white"
+                      >
+                        Approve Student
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="destructive"
+                        disabled={approvalBusy}
+                        onClick={() => setShowRejectBox((prev) => !prev)}
+                      >
+                        Reject
+                      </Button>
+                    </>
+                  )}
+                  {student.approvalStatus === 'APPROVED' && !student.activatedAt && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={approvalBusy}
+                      onClick={handleResendInvitation}
+                    >
+                      Resend Activation Link
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {showRejectBox && (
+              <div className="flex flex-col gap-2 pt-2 border-t border-border/60 sm:flex-row sm:items-center">
+                <Input
+                  placeholder="Enter rejection reason (min 5 characters)..."
+                  value={rejectReason}
+                  onChange={(e) => setRejectReason(e.target.value)}
+                  className="text-xs"
+                />
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  disabled={approvalBusy}
+                  onClick={handleRejectStudent}
+                >
+                  Confirm Reject
+                </Button>
+              </div>
+            )}
+
+            {approvalFeedback && (
+              <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-2.5 text-xs text-emerald-700 dark:text-emerald-300">
+                {approvalFeedback}
+              </div>
+            )}
+
+            {activationLink && (
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs space-y-1">
+                <p className="font-semibold text-amber-800 dark:text-amber-300">
+                  Student Activation Link (Development / No-SMTP Mode):
+                </p>
+                <p className="break-all font-mono text-[11px] text-foreground">{activationLink}</p>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
         {/* Navigation & Student Header */}
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between pb-2 border-b border-border/60">
           <div className="flex items-center gap-3">
@@ -409,7 +611,32 @@ export default function StudentDetailsPage() {
           </div>
         )}
 
+        {/* Student Dossier Tabs */}
+        <div className="flex items-center gap-1 border-b border-border/70 overflow-x-auto">
+          {(
+            [
+              { id: 'overview', label: 'Overview' },
+              { id: 'documents', label: `Documents (${student.documents?.length || 0})` },
+              { id: 'kyc', label: 'KYC Verification' },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => handleTabChange(tab.id)}
+              className={`px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
+                activeTab === tab.id
+                  ? 'border-seg-plum text-seg-plum'
+                  : 'border-transparent text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
         {/* Profile Info Cards Grid */}
+        {activeTab === 'overview' && (
         <div className="grid gap-6 md:grid-cols-3">
           {/* Contact Details */}
           <Card className="border-border/60 shadow-2xs">
@@ -499,8 +726,10 @@ export default function StudentDetailsPage() {
             </CardContent>
           </Card>
         </div>
+        )}
 
         {/* KYC Documents Section */}
+        {(activeTab === 'documents' || activeTab === 'kyc') && (
         <Card className="border-border/60 shadow-2xs overflow-hidden">
           <CardHeader className="border-b border-border/60 bg-muted/20">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -513,8 +742,8 @@ export default function StudentDetailsPage() {
 
               {/* Upload Document Form */}
               {canUpdateStudent && (
-                <div className="flex flex-col items-end gap-1.5">
-                  <form onSubmit={handleAttachDocument} className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-col items-stretch sm:items-end gap-1.5 w-full sm:w-auto">
+                  <form onSubmit={handleAttachDocument} className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">
                     <select
                       value={docType}
                       onChange={(e) => setDocType(e.target.value)}
@@ -556,7 +785,7 @@ export default function StudentDetailsPage() {
 
                     <Input
                       placeholder="Display label (optional)..."
-                      className="h-8 text-xs w-44"
+                      className="h-8 text-xs w-full sm:w-44"
                       value={docName}
                       onChange={(e) => setDocName(e.target.value)}
                       disabled={isUploading}
@@ -684,6 +913,7 @@ export default function StudentDetailsPage() {
             </div>
           </CardContent>
         </Card>
+        )}
 
         {/* Student Profile Edit Modal */}
         {isEditModalOpen && (
@@ -1045,6 +1275,20 @@ export default function StudentDetailsPage() {
           </div>
         )}
       </div>
+      {isAssignBatchOpen && student && (
+        <AssignBatchModal
+          studentId={student.id}
+          studentName={student.fullName}
+          currentBatchId={
+            (student as any).enrolments?.find((e: any) => e.status === 'ENROLLED')?.batchId || null
+          }
+          onClose={() => setIsAssignBatchOpen(false)}
+          onAssigned={() => {
+            setSuccessMessage('Student batch assigned successfully.');
+            router.refresh();
+          }}
+        />
+      )}
     </AppShell>
   );
 }
