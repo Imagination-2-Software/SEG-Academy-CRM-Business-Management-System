@@ -1,0 +1,19 @@
+- name: Keepalive Workflow
+  uses: gautamkrishnar/keepalive-workflow@2.0.10
+
+on:
+  schedule:
+    # Runs every 3 days at 10:00 UTC
+    - cron: '0 10 */3 * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Ping Supabase Database
+        run: |
+          curl -X GET "https://supabase.com/dashboard/project/hlpurduzwwhyiugmoyax/editor" \
+            -H "apikey: sb_publishable_GRUtzX_sdRX_xVJhqRmfDA_KvXDT2Rc" \
+            -H "Authorization: Bearer sb_publishable_GRUtzX_sdRX_xVJhqRmfDA_KvXDT2Rc"
