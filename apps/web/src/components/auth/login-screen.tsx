@@ -69,6 +69,18 @@ export function isRedirectAllowedForRole(roleCode: string | undefined, path: str
   if (roleCode === 'TRAINER_FACULTY') {
     return path.startsWith('/faculty');
   }
+  if (roleCode === 'LMS_MANAGER') {
+    return (
+      path.startsWith('/lms-manager') ||
+      path.startsWith('/academics') ||
+      path.startsWith('/courses') ||
+      path.startsWith('/batches') ||
+      path.startsWith('/students') ||
+      path.startsWith('/reports') ||
+      path.startsWith('/notifications') ||
+      path.startsWith('/profile')
+    );
+  }
   if (['EMPLOYEE', 'EMPLOYEE_INTERN', 'TEAM_LEADER'].includes(roleCode)) {
     return path.startsWith('/employee') || path.startsWith('/tasks');
   }
@@ -97,6 +109,7 @@ function resolveClientDestination(
   if (roleCode === 'HR_MANAGER') return '/hr/dashboard';
   if (roleCode === 'FINANCE_MANAGER') return '/finance/dashboard';
   if (roleCode === 'TRAINER_FACULTY') return '/faculty/dashboard';
+  if (roleCode === 'LMS_MANAGER') return '/lms-manager/dashboard';
   if (['EMPLOYEE', 'EMPLOYEE_INTERN', 'TEAM_LEADER'].includes(roleCode || '')) {
     return '/employee/dashboard';
   }

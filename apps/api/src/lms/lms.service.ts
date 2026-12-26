@@ -1142,4 +1142,472 @@ export class LmsService {
 
     return result;
   }
+
+  async getManagerDashboard() {
+    const [
+      totalCourses,
+      activeBatches,
+      assignedFaculty,
+      enrolledStudents,
+      totalLmsModules,
+      publishedMaterials,
+      recordedLectures,
+      pendingAssessments,
+      completedModuleProgress,
+      incompleteModuleProgress,
+      recentMaterials,
+    ] = await Promise.all([
+      this.prisma.course.count({ where: { isActive: true } }),
+      this.prisma.batch.count({ where: { status: { in: ['UPCOMING', 'ONGOING'] } } }),
+      this.prisma.batch.findMany({
+        where: { instructorId: { not: null } },
+        select: { instructorId: true },
+        distinct: ['instructorId'],
+      }),
+      this.prisma.enrolment.count({ where: { status: 'ENROLLED' } }),
+      this.prisma.lmsModule.count(),
+      this.prisma.lmsMaterial.count(),
+      this.prisma.lmsMaterial.count({ where: { type: 'VIDEO' } }),
+      this.prisma.lmsModuleTest.count({ where: { isPublished: false } }),
+      this.prisma.lmsStudentModuleProgress.count({ where: { isCompleted: true } }),
+      this.prisma.lmsStudentModuleProgress.count({ where: { isCompleted: false } }),
+      this.prisma.lmsMaterial.findMany({
+        take: 8,
+        orderBy: { createdAt: 'desc' },
+        select: {
+          id: true,
+          title: true,
+          type: true,
+          createdAt: true,
+          chapter: {
+            select: {
+              title: true,
+              module: { select: { title: true, batchId: true } },
+            },
+          },
+        },
+      }),
+    ]);
+
+    return {
+      totalCourses,
+      activeBatches,
+      assignedFaculty: assignedFaculty.length,
+      enrolledStudents,
+      totalLmsModules,
+      publishedMaterials,
+      recordedLectures,
+      pendingAssessments,
+      completedStudentsCount: completedModuleProgress,
+      incompleteProgressStudentsCount: incompleteModuleProgress,
+      recentActivities: recentMaterials.map((m) => ({
+        id: m.id,
+        title: m.title,
+        type: m.type,
+        moduleTitle: m.chapter?.module?.title ?? 'Module',
+        chapterTitle: m.chapter?.title ?? 'Chapter',
+        createdAt: m.createdAt,
+      })),
+    };
+  }
+
+  async getManagerProgress() {
+    const batches = await this.prisma.batch.findMany({
+      where: { status: { in: ['UPCOMING', 'ONGOING', 'COMPLETED'] } },
+      select: {
+        id: true,
+        batchCode: true,
+        name: true,
+        course: { select: { id: true, title: true, code: true } },
+        enrolments: {
+          where: { status: 'ENROLLED' },
+          select: {
+            studentId: true,
+            student: { select: { id: true, fullName: true, studentCode: true } },
+          },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 30,
+    });
+
+    const batchIds = batches.map((b) => b.id);
+    const [modules, materialProgress, testAttempts] = await Promise.all([
+      this.prisma.lmsModule.findMany({
+        where: { batchId: { in: batchIds } },
+        select: {
+          id: true,
+          batchId: true,
+          chapters: {
+            select: {
+              materials: { select: { id: true } },
+            },
+          },
+          test: { select: { id: true, isPublished: true } },
+        },
+      }),
+      this.prisma.lmsStudentMaterialProgress.findMany({
+        where: { batchId: { in: batchIds } },
+        select: { studentId: true, batchId: true, materialId: true, completedAt: true },
+      }),
+      this.prisma.lmsStudentTestAttempt.findMany({
+        where: { batchId: { in: batchIds } },
+        select: { studentId: true, batchId: true, testId: true, passed: true, submittedAt: true },
+      }),
+    ]);
+
+    return batches.map((batch) => {
+      const batchModules = modules.filter((m) => m.batchId === batch.id);
+      const totalMaterials = batchModules.reduce(
+        (acc, m) => acc + m.chapters.reduce((cAcc, c) => cAcc + c.materials.length, 0),
+        0,
+      );
+      const requiredTests = batchModules.filter((m) => m.test?.isPublished).length;
+
+      const students = batch.enrolments.map((enr) => {
+        const completedMaterials = materialProgress.filter(
+          (p) => p.batchId === batch.id && p.studentId === enr.studentId,
+        ).length;
+        const passedTests = new Set(
+          testAttempts
+            .filter((t) => t.batchId === batch.id && t.studentId === enr.studentId && t.passed)
+            .map((t) => t.testId),
+        ).size;
+        const totalUnits = totalMaterials + requiredTests;
+        const completedUnits = completedMaterials + passedTests;
+        const percentage = totalUnits > 0 ? Math.min(100, Math.round((completedUnits / totalUnits) * 100)) : 0;
+
+        return {
+          studentId: enr.student.id,
+          studentName: enr.student.fullName,
+          studentCode: enr.student.studentCode,
+          completedMaterials,
+          totalMaterials,
+          passedTests,
+          requiredTests,
+          progressPercentage: percentage,
+          isCompleted: totalUnits > 0 && completedUnits >= totalUnits,
+        };
+      });
+
+      const avgProgress =
+        students.length > 0
+          ? Math.round(students.reduce((s, st) => s + st.progressPercentage, 0) / students.length)
+          : 0;
+
+      return {
+        batchId: batch.id,
+        batchCode: batch.batchCode,
+        batchName: batch.name,
+        courseTitle: batch.course.title,
+        courseCode: batch.course.code,
+        totalStudents: students.length,
+        averageProgressPercentage: avgProgress,
+        completedStudents: students.filter((s) => s.isCompleted).length,
+        students,
+      };
+    });
+  }
+
+  async getVideoProgress(materialId: string, actor: AuthenticatedUser) {
+    const student = await this.prisma.profileStudent.findUnique({
+      where: { userId: actor.userId },
+      select: { id: true },
+    });
+    if (!student) {
+      throw new ForbiddenException('Student profile not found.');
+    }
+
+    const material = await this.prisma.lmsMaterial.findUnique({
+      where: { id: materialId },
+      include: { chapter: { include: { module: true } } },
+    });
+    if (!material) {
+      throw new NotFoundException('Material not found.');
+    }
+
+    const batchId = material.chapter.module.batchId;
+    const enrolment = await this.prisma.enrolment.findFirst({
+      where: { studentId: student.id, batchId, status: 'ENROLLED' },
+      select: { id: true },
+    });
+    if (!enrolment) {
+      throw new ForbiddenException('You are not enrolled in this batch.');
+    }
+
+    const progress = await this.prisma.lmsStudentMaterialProgress.findUnique({
+      where: {
+        studentId_batchId_materialId: {
+          studentId: student.id,
+          batchId,
+          materialId,
+        },
+      },
+    });
+
+    const duration = progress?.durationSeconds ?? material.durationSeconds ?? null;
+    const watched = progress?.watchedSeconds ?? 0;
+    const coveragePercentage =
+      duration && duration > 0 ? Math.min(100, Math.round((watched / duration) * 100)) : 0;
+
+    return {
+      materialId,
+      lastPositionSeconds: progress?.lastPositionSeconds ?? 0,
+      watchedSeconds: watched,
+      durationSeconds: duration,
+      lastWatchedAt: progress?.lastWatchedAt ?? null,
+      completedAt: progress?.completedAt ?? null,
+      coveragePercentage,
+    };
+  }
+
+  async updateVideoProgress(
+    materialId: string,
+    dto: {
+      lastPositionSeconds: number;
+      durationSeconds?: number;
+      watchedInterval?: { start: number; end: number };
+    },
+    actor: AuthenticatedUser,
+  ) {
+    const student = await this.prisma.profileStudent.findUnique({
+      where: { userId: actor.userId },
+      select: { id: true },
+    });
+    if (!student) {
+      throw new ForbiddenException('Student profile not found.');
+    }
+
+    const material = await this.prisma.lmsMaterial.findUnique({
+      where: { id: materialId },
+      include: { chapter: { include: { module: true } } },
+    });
+    if (!material) {
+      throw new NotFoundException('Material not found.');
+    }
+
+    const batchId = material.chapter.module.batchId;
+    const enrolment = await this.prisma.enrolment.findFirst({
+      where: { studentId: student.id, batchId, status: 'ENROLLED' },
+      select: { id: true },
+    });
+    if (!enrolment) {
+      throw new ForbiddenException('You are not enrolled in this batch.');
+    }
+
+    const effectiveDuration = dto.durationSeconds ?? material.durationSeconds ?? undefined;
+    if (effectiveDuration !== undefined && dto.lastPositionSeconds > effectiveDuration) {
+      throw new BadRequestException('Playback position cannot exceed video duration.');
+    }
+
+    const existing = await this.prisma.lmsStudentMaterialProgress.findUnique({
+      where: {
+        studentId_batchId_materialId: {
+          studentId: student.id,
+          batchId,
+          materialId,
+        },
+      },
+    });
+
+    const rawIntervals: Array<[number, number]> = Array.isArray(existing?.watchedIntervals)
+      ? (existing.watchedIntervals as Array<[number, number]>)
+      : [];
+
+    if (dto.watchedInterval) {
+      const { start, end } = dto.watchedInterval;
+      if (end < start) {
+        throw new BadRequestException('Invalid watched interval: end must be >= start.');
+      }
+      if (end - start > 60) {
+        throw new BadRequestException('Watched interval jump exceeds maximum allowed heartbeat window.');
+      }
+      if (effectiveDuration === undefined || end <= effectiveDuration) {
+        rawIntervals.push([start, end]);
+      }
+    }
+
+    const merged = this.mergeIntervals(rawIntervals);
+    const watchedSeconds = merged.reduce((sum, [s, e]) => sum + Math.max(0, e - s), 0);
+    const coverageRatio =
+      effectiveDuration && effectiveDuration > 0 ? watchedSeconds / effectiveDuration : 0;
+    const rawThreshold = Number(process.env.LMS_VIDEO_COMPLETION_THRESHOLD ?? 0.9);
+    const completionThreshold =
+      Number.isFinite(rawThreshold) && rawThreshold > 0 && rawThreshold <= 1 ? rawThreshold : 0.9;
+    const shouldComplete =
+      existing?.completedAt != null ||
+      (effectiveDuration !== undefined && coverageRatio >= completionThreshold);
+
+    const updated = await this.prisma.lmsStudentMaterialProgress.upsert({
+      where: {
+        studentId_batchId_materialId: {
+          studentId: student.id,
+          batchId,
+          materialId,
+        },
+      },
+      create: {
+        studentId: student.id,
+        batchId,
+        materialId,
+        lastPositionSeconds: dto.lastPositionSeconds,
+        watchedSeconds,
+        durationSeconds: effectiveDuration ?? null,
+        watchedIntervals: merged,
+        lastWatchedAt: new Date(),
+        completedAt: shouldComplete ? new Date() : null,
+      },
+      update: {
+        lastPositionSeconds: dto.lastPositionSeconds,
+        watchedSeconds,
+        durationSeconds: effectiveDuration ?? existing?.durationSeconds ?? null,
+        watchedIntervals: merged,
+        lastWatchedAt: new Date(),
+        completedAt: existing?.completedAt ?? (shouldComplete ? new Date() : null),
+      },
+    });
+
+    return {
+      materialId,
+      lastPositionSeconds: updated.lastPositionSeconds,
+      watchedSeconds: updated.watchedSeconds,
+      durationSeconds: updated.durationSeconds,
+      lastWatchedAt: updated.lastWatchedAt,
+      completedAt: updated.completedAt,
+      coveragePercentage:
+        updated.durationSeconds && updated.durationSeconds > 0
+          ? Math.min(100, Math.round((updated.watchedSeconds / updated.durationSeconds) * 100))
+          : 0,
+    };
+  }
+
+  private mergeIntervals(intervals: Array<[number, number]>): Array<[number, number]> {
+    if (intervals.length === 0) return [];
+    const sorted = [...intervals].sort((a, b) => a[0] - b[0]);
+    const merged: Array<[number, number]> = [sorted[0]];
+    for (let i = 1; i < sorted.length; i++) {
+      const [start, end] = sorted[i];
+      const last = merged[merged.length - 1];
+      if (start <= last[1]) {
+        last[1] = Math.max(last[1], end);
+      } else {
+        merged.push([start, end]);
+      }
+    }
+    return merged;
+  }
+
+  async getStudentCoursesProgress(actor: AuthenticatedUser) {
+    const student = await this.prisma.profileStudent.findUnique({
+      where: { userId: actor.userId },
+      select: { id: true },
+    });
+    if (!student) {
+      throw new ForbiddenException('Student profile not found.');
+    }
+
+    const enrolments = await this.prisma.enrolment.findMany({
+      where: { studentId: student.id, status: 'ENROLLED' },
+      select: {
+        batchId: true,
+        batch: {
+          select: {
+            id: true,
+            batchCode: true,
+            name: true,
+            course: { select: { id: true, title: true, code: true } },
+          },
+        },
+      },
+    });
+
+    const batchIds = enrolments.map((e) => e.batchId);
+    if (batchIds.length === 0) return [];
+
+    const [modules, matProg, chapProg, modProg, testAttempts] = await Promise.all([
+      this.prisma.lmsModule.findMany({
+        where: { batchId: { in: batchIds } },
+        orderBy: { orderIndex: 'asc' },
+        include: {
+          chapters: {
+            orderBy: { orderIndex: 'asc' },
+            include: {
+              materials: { orderBy: { orderIndex: 'asc' } },
+            },
+          },
+          test: { select: { id: true, isPublished: true } },
+        },
+      }),
+      this.prisma.lmsStudentMaterialProgress.findMany({
+        where: { studentId: student.id, batchId: { in: batchIds }, completedAt: { not: null } },
+        select: { batchId: true, materialId: true },
+      }),
+      this.prisma.lmsStudentChapterProgress.findMany({
+        where: { studentId: student.id, batchId: { in: batchIds } },
+        select: { batchId: true, chapterId: true },
+      }),
+      this.prisma.lmsStudentModuleProgress.findMany({
+        where: { studentId: student.id, batchId: { in: batchIds }, isCompleted: true },
+        select: { batchId: true, moduleId: true },
+      }),
+      this.prisma.lmsStudentTestAttempt.findMany({
+        where: { studentId: student.id, batchId: { in: batchIds }, passed: true },
+        select: { batchId: true, testId: true },
+      }),
+    ]);
+
+    return enrolments.map((enr) => {
+      const bModules = modules.filter((m) => m.batchId === enr.batchId);
+      const completedMatIds = new Set(matProg.filter((p) => p.batchId === enr.batchId).map((p) => p.materialId));
+      const completedChapCount = chapProg.filter((p) => p.batchId === enr.batchId).length;
+      const completedModCount = modProg.filter((p) => p.batchId === enr.batchId).length;
+      const passedTestIds = new Set(testAttempts.filter((t) => t.batchId === enr.batchId).map((t) => t.testId));
+
+      let totalMaterials = 0;
+      let totalChapters = 0;
+      let requiredTests = 0;
+      let continueLearning: { moduleId: string; chapterId: string; materialId: string; materialTitle: string } | null = null;
+
+      for (const mod of bModules) {
+        if (mod.test?.isPublished) requiredTests += 1;
+        for (const chap of mod.chapters) {
+          totalChapters += 1;
+          for (const mat of chap.materials) {
+            totalMaterials += 1;
+            if (!continueLearning && !completedMatIds.has(mat.id)) {
+              continueLearning = {
+                moduleId: mod.id,
+                chapterId: chap.id,
+                materialId: mat.id,
+                materialTitle: mat.title,
+              };
+            }
+          }
+        }
+      }
+
+      const totalUnits = totalMaterials + requiredTests;
+      const completedUnits = completedMatIds.size + passedTestIds.size;
+      const progressPercentage = totalUnits > 0 ? Math.min(100, Math.round((completedUnits / totalUnits) * 100)) : 0;
+
+      return {
+        batchId: enr.batch.id,
+        batchCode: enr.batch.batchCode,
+        batchName: enr.batch.name,
+        courseTitle: enr.batch.course.title,
+        courseCode: enr.batch.course.code,
+        completedMaterials: completedMatIds.size,
+        totalMaterials,
+        completedChapters: completedChapCount,
+        totalChapters,
+        completedModules: completedModCount,
+        totalModules: bModules.length,
+        passedTests: passedTestIds.size,
+        requiredTests,
+        progressPercentage,
+        isCompleted: totalUnits > 0 && completedUnits >= totalUnits,
+        continueLearning,
+      };
+    });
+  }
 }

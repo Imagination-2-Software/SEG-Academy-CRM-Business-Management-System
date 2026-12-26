@@ -88,6 +88,8 @@ export function ProtectedRoute({
                 router.push('/finance/dashboard');
               } else if (user?.role?.code === 'TRAINER_FACULTY') {
                 router.push('/faculty/dashboard');
+              } else if (user?.role?.code === 'LMS_MANAGER') {
+                router.push('/lms-manager/dashboard');
               } else if (['EMPLOYEE', 'EMPLOYEE_INTERN', 'TEAM_LEADER'].includes(user?.role?.code || '')) {
                 router.push('/employee/dashboard');
               } else {

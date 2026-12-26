@@ -83,7 +83,7 @@ export function Header({ onMobileMenuToggle, isMobileMenuOpen }: HeaderProps) {
 
   return (
     <>
-      <header className="sticky top-0 z-30 flex h-16 w-full items-center justify-between border-b border-border/70 bg-background/95 px-4 backdrop-blur md:px-8">
+      <header className="sticky top-0 z-30 flex h-14 w-full items-center justify-between border-b border-border bg-background/95 px-4 backdrop-blur md:px-6">
         {/* Mobile Menu & Brand */}
         <div className="flex items-center gap-3 md:hidden">
           <button

@@ -23,7 +23,7 @@ export function AppShell({
       allowedRoles={allowedRoles}
       requiredPermission={requiredPermission}
     >
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950">
+      <div className="min-h-screen bg-slate-50/70 dark:bg-slate-950">
         <Sidebar
           isMobileOpen={isMobileMenuOpen}
           onClose={() => setIsMobileMenuOpen(false)}
@@ -43,7 +43,7 @@ export function AppShell({
             onMobileMenuToggle={() => setIsMobileMenuOpen((prev) => !prev)}
             isMobileMenuOpen={isMobileMenuOpen}
           />
-          <main className="flex-1 min-w-0 p-4 md:p-8">{children}</main>
+          <main className="flex-1 min-w-0 p-4 md:p-6">{children}</main>
         </div>
       </div>
     </ProtectedRoute>

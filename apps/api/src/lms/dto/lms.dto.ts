@@ -129,3 +129,29 @@ export class SubmitLmsTestDto {
   @Min(0, { each: true })
   answers!: number[];
 }
+
+export class WatchedIntervalDto {
+  @IsInt()
+  @Min(0)
+  start!: number;
+
+  @IsInt()
+  @Min(0)
+  end!: number;
+}
+
+export class UpdateVideoProgressDto {
+  @IsInt()
+  @Min(0)
+  lastPositionSeconds!: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  durationSeconds?: number;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => WatchedIntervalDto)
+  watchedInterval?: WatchedIntervalDto;
+}

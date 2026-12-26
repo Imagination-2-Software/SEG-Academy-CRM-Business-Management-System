@@ -35,6 +35,13 @@ export const NAVIGATION_ITEMS: NavigationItem[] = [
     requiredRoles: ['FOUNDER_SUPER_ADMIN', 'ADMIN'],
   },
   {
+    name: 'LMS Manager',
+    href: '/lms-manager/dashboard',
+    icon: GraduationCap,
+    section: 'Overview',
+    requiredRoles: ['LMS_MANAGER', 'FOUNDER_SUPER_ADMIN', 'ADMIN'],
+  },
+  {
     name: 'Student Management',
     href: '/students',
     icon: GraduationCap,

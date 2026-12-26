@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { apiClient } from '@/lib/api/client';
+import { LmsVideoPlayer } from '@/components/lms/lms-video-player';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import {
@@ -351,38 +352,14 @@ export default function StudentLmsPage() {
                       </Button>
                     </div>
                   ) : activeMaterial.type === 'VIDEO' ? (
-                    <div className="aspect-video w-full overflow-hidden rounded-lg bg-black">
-                      <video
-                        ref={videoRef}
-                        controls
-                        playsInline
-                        className="h-full w-full"
-                        src={mediaUrl}
-                        onLoadedMetadata={() => {
-                          if (videoRef.current) {
-                            videoRef.current.playbackRate = playbackRate;
-                            const saved = localStorage.getItem(`lms_pos_${activeMaterial.id}`);
-                            if (saved && Number(saved) > 0) {
-                              videoRef.current.currentTime = Number(saved);
-                            }
-                          }
-                        }}
-                        onTimeUpdate={() => {
-                          if (videoRef.current) {
-                            localStorage.setItem(
-                              `lms_pos_${activeMaterial.id}`,
-                              String(Math.floor(videoRef.current.currentTime)),
-                            );
-                          }
-                        }}
-                        onError={() =>
-                          setMediaError(
-                            'Video codec/format not supported by this browser. Please upload MP4 (H.264 + AAC).',
-                          )
-                        }
-                        onEnded={() => handleCompleteMaterial(activeMaterial.id)}
-                      />
-                    </div>
+                    <LmsVideoPlayer
+                      materialId={activeMaterial.id}
+                      src={mediaUrl}
+                      title={activeMaterial.title}
+                      onCompleted={() => {
+                        void handleCompleteMaterial(activeMaterial.id);
+                      }}
+                    />
                   ) : (
                     <div className="space-y-3">
                       <iframe

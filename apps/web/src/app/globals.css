@@ -5,17 +5,17 @@
 @layer base {
   :root {
     /* SEG Academy Brand Identity Tokens */
-    --seg-plum-deep: 284 45% 20%;        /* #471c4c Deep Plum */
-    --seg-plum-hover: 284 45% 26%;
-    --seg-plum-subtle: 284 30% 95%;
+    --seg-plum-deep: 293 46% 25%;        /* #55225c Deep Plum */
+    --seg-plum-hover: 293 46% 31%;
+    --seg-plum-subtle: 293 30% 96%;
 
-    --seg-orange-academy: 21 90% 54%;    /* #f26522 Academy Orange */
-    --seg-orange-hover: 21 90% 46%;
-    --seg-orange-subtle: 21 80% 96%;
+    --seg-orange-academy: 19 89% 57%;    /* #f37032 Vibrant Orange */
+    --seg-orange-hover: 19 89% 49%;
+    --seg-orange-subtle: 19 85% 96%;
 
-    --seg-yellow-golden: 43 96% 52%;     /* #fbb019 Golden Yellow */
-    --seg-yellow-hover: 43 96% 45%;
-    --seg-yellow-subtle: 43 90% 95%;
+    --seg-yellow-golden: 40 96% 54%;     /* #fbb019 Golden Yellow */
+    --seg-yellow-hover: 40 96% 47%;
+    --seg-yellow-subtle: 40 90% 95%;
 
     /* shadcn/ui Theme Mapping */
     --background: 0 0% 100%;
@@ -49,7 +49,7 @@
     --input: 284 15% 90%;
     --ring: var(--seg-plum-deep);
 
-    --radius: 0.5rem;
+    --radius: 0.375rem;
   }
 
   /* Utility for financial tabular digits */

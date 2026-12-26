@@ -14,6 +14,7 @@ VALUES
   ('role_finance_manager',     'FINANCE_MANAGER',     'Finance Manager',        'Authority over invoices, payments, refunds, debit/credit notes, and reports.', true, CURRENT_TIMESTAMP),
   ('role_team_leader',         'TEAM_LEADER',         'Team Leader',            'Management of department team staff, workflows, tasks, and batch assignments.', true, CURRENT_TIMESTAMP),
   ('role_trainer_faculty',     'TRAINER_FACULTY',     'Trainer / Faculty',      'Course delivery, batch scheduling, student assignments, and grading.', true, CURRENT_TIMESTAMP),
+  ('role_lms_manager',         'LMS_MANAGER',         'LMS Manager',            'Centralized management of courses, batches, LMS curriculum, materials, faculty assignments, and student progress.', true, CURRENT_TIMESTAMP),
   ('role_employee_intern',     'EMPLOYEE_INTERN',     'Employee / Intern',      'Standard employee access to assigned tasks, departmental workflows, and profile.', true, CURRENT_TIMESTAMP)
 ON CONFLICT ("code") DO UPDATE SET
   "name" = EXCLUDED."name",

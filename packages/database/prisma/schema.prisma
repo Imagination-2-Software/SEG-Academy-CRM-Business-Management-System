@@ -1453,11 +1453,16 @@ model LmsTestQuestion {
 }
 
 model LmsStudentMaterialProgress {
-  id          String   @id @default(uuid())
-  studentId   String   @map("student_id")
-  batchId     String   @map("batch_id")
-  materialId  String   @map("material_id")
-  completedAt DateTime @default(now()) @map("completed_at")
+  id                  String    @id @default(uuid())
+  studentId           String    @map("student_id")
+  batchId             String    @map("batch_id")
+  materialId          String    @map("material_id")
+  lastPositionSeconds Int       @default(0) @map("last_position_seconds")
+  watchedSeconds      Int       @default(0) @map("watched_seconds")
+  durationSeconds     Int?      @map("duration_seconds")
+  watchedIntervals    Json?     @map("watched_intervals")
+  lastWatchedAt       DateTime? @map("last_watched_at")
+  completedAt         DateTime? @map("completed_at")
 
   material LmsMaterial @relation(fields: [materialId], references: [id], onDelete: Cascade)
 

@@ -38,6 +38,7 @@ import {
   UploadLmsMaterialDto,
   UpsertLmsModuleTestDto,
   SubmitLmsTestDto,
+  UpdateVideoProgressDto,
 } from './dto/lms.dto';
 
 @ApiTags('Batch-wise LMS')
@@ -47,7 +48,7 @@ import {
 export class LmsController {
   constructor(private readonly lmsService: LmsService) {}
 
-  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN', 'TRAINER_FACULTY', 'STUDENT')
+  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN', 'LMS_MANAGER', 'TRAINER_FACULTY', 'STUDENT')
   @Get('batches/:batchId')
   @ApiOperation({ summary: 'Get batch-wise LMS modules, chapters, materials, and student progress' })
   getBatchLms(
@@ -57,7 +58,7 @@ export class LmsController {
     return this.lmsService.getBatchLms(batchId, actor);
   }
 
-  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN', 'TRAINER_FACULTY')
+  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN', 'LMS_MANAGER', 'TRAINER_FACULTY')
   @Post('batches/:batchId/modules')
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Create a module in a batch (Admin & assigned Faculty)' })
@@ -69,7 +70,7 @@ export class LmsController {
     return this.lmsService.createModule(batchId, dto, actor);
   }
 
-  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN')
+  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN', 'LMS_MANAGER')
   @Patch('modules/:moduleId')
   @ApiOperation({ summary: 'Update a module (Admin only)' })
   updateModule(
@@ -80,7 +81,7 @@ export class LmsController {
     return this.lmsService.updateModule(moduleId, dto, actor);
   }
 
-  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN')
+  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN', 'LMS_MANAGER')
   @Delete('modules/:moduleId')
   @ApiOperation({ summary: 'Delete a module (Admin only)' })
   deleteModule(
@@ -90,7 +91,7 @@ export class LmsController {
     return this.lmsService.deleteModule(moduleId, actor);
   }
 
-  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN', 'TRAINER_FACULTY')
+  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN', 'LMS_MANAGER', 'TRAINER_FACULTY')
   @Post('modules/:moduleId/chapters')
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Create a chapter in a module (Admin & assigned Faculty)' })
@@ -102,7 +103,7 @@ export class LmsController {
     return this.lmsService.createChapter(moduleId, dto, actor);
   }
 
-  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN')
+  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN', 'LMS_MANAGER')
   @Patch('chapters/:chapterId')
   @ApiOperation({ summary: 'Update a chapter (Admin only)' })
   updateChapter(
@@ -113,7 +114,7 @@ export class LmsController {
     return this.lmsService.updateChapter(chapterId, dto, actor);
   }
 
-  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN')
+  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN', 'LMS_MANAGER')
   @Delete('chapters/:chapterId')
   @ApiOperation({ summary: 'Delete a chapter (Admin only)' })
   deleteChapter(
@@ -123,7 +124,7 @@ export class LmsController {
     return this.lmsService.deleteChapter(chapterId, actor);
   }
 
-  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN', 'TRAINER_FACULTY')
+  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN', 'LMS_MANAGER', 'TRAINER_FACULTY')
   @Post('chapters/:chapterId/materials')
   @HttpCode(HttpStatus.CREATED)
   @UseInterceptors(FileInterceptor('file', MATERIAL_MULTER_OPTIONS))
@@ -140,7 +141,7 @@ export class LmsController {
     return this.lmsService.uploadMaterial(chapterId, file, dto, actor);
   }
 
-  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN')
+  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN', 'LMS_MANAGER')
   @Delete('materials/:materialId')
   @ApiOperation({ summary: 'Delete a learning material (Admin only)' })
   deleteMaterial(
@@ -150,7 +151,7 @@ export class LmsController {
     return this.lmsService.deleteMaterial(materialId, actor);
   }
 
-  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN', 'TRAINER_FACULTY', 'STUDENT')
+  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN', 'LMS_MANAGER', 'TRAINER_FACULTY', 'STUDENT')
   @Get('materials/:materialId/access-url')
   @ApiOperation({ summary: 'Generate short-lived signed URL for authorized video/PDF playback' })
   getMaterialAccessUrl(
@@ -160,7 +161,7 @@ export class LmsController {
     return this.lmsService.getMaterialAccessUrl(materialId, actor);
   }
 
-  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN', 'TRAINER_FACULTY', 'STUDENT')
+  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN', 'LMS_MANAGER', 'TRAINER_FACULTY', 'STUDENT')
   @Get('materials/:materialId/stream')
   @ApiOperation({ summary: 'Stream or download a learning material securely' })
   async streamMaterial(
@@ -187,7 +188,29 @@ export class LmsController {
     return this.lmsService.completeMaterial(materialId, actor);
   }
 
-  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN', 'TRAINER_FACULTY')
+  @Roles('STUDENT')
+  @Get('materials/:materialId/progress')
+  @ApiOperation({ summary: 'Get saved video playback progress for the authenticated student' })
+  getVideoProgress(
+    @Param('materialId') materialId: string,
+    @CurrentUser() actor: AuthenticatedUser,
+  ) {
+    return this.lmsService.getVideoProgress(materialId, actor);
+  }
+
+  @Roles('STUDENT')
+  @Post('materials/:materialId/progress')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Update video playback progress with watch-time integrity' })
+  updateVideoProgress(
+    @Param('materialId') materialId: string,
+    @Body() dto: UpdateVideoProgressDto,
+    @CurrentUser() actor: AuthenticatedUser,
+  ) {
+    return this.lmsService.updateVideoProgress(materialId, dto, actor);
+  }
+
+  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN', 'LMS_MANAGER', 'TRAINER_FACULTY')
   @Put('modules/:moduleId/test')
   @ApiOperation({ summary: 'Create or update MCQ test for a module (Admin & assigned Faculty)' })
   upsertModuleTest(
@@ -198,7 +221,7 @@ export class LmsController {
     return this.lmsService.upsertModuleTest(moduleId, dto, actor);
   }
 
-  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN', 'TRAINER_FACULTY', 'STUDENT')
+  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN', 'LMS_MANAGER', 'TRAINER_FACULTY', 'STUDENT')
   @Get('modules/:moduleId/test')
   @ApiOperation({ summary: 'Get module test (correct answers hidden for students)' })
   getModuleTest(
@@ -220,7 +243,7 @@ export class LmsController {
     return this.lmsService.submitModuleTest(moduleId, dto, actor);
   }
 
-  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN')
+  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN', 'LMS_MANAGER')
   @Get('modules/:moduleId/test/attempts')
   @ApiOperation({ summary: 'View all student attempts for a module test (Admin only)' })
   getModuleTestAttempts(
@@ -230,7 +253,7 @@ export class LmsController {
     return this.lmsService.getModuleTestAttempts(moduleId, actor);
   }
 
-  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN')
+  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN', 'LMS_MANAGER')
   @Get('batches/:batchId/students')
   @ApiOperation({ summary: 'List enrolled students in a batch (Admin only)' })
   getBatchEnrolledStudents(
@@ -240,7 +263,7 @@ export class LmsController {
     return this.lmsService.getBatchEnrolledStudents(batchId, actor);
   }
 
-  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN')
+  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN', 'LMS_MANAGER')
   @Get('batches/:batchId/students/:studentId/progress')
   @ApiOperation({ summary: 'View a student module progress in a batch (Admin only)' })
   getStudentBatchProgress(
@@ -251,10 +274,10 @@ export class LmsController {
     return this.lmsService.getStudentBatchProgress(batchId, studentId, actor);
   }
 
-  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN')
+  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN', 'LMS_MANAGER')
   @Post('batches/:batchId/students/:studentId/modules/:moduleId/reset')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Reset a student module progress in a batch (Admin only)' })
+  @ApiOperation({ summary: 'Reset a student module progress in a batch (Admin/LMS Manager)' })
   resetStudentModuleProgress(
     @Param('batchId') batchId: string,
     @Param('studentId') studentId: string,
@@ -262,5 +285,26 @@ export class LmsController {
     @CurrentUser() actor: AuthenticatedUser,
   ) {
     return this.lmsService.resetStudentModuleProgress(batchId, studentId, moduleId, actor);
+  }
+
+  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN', 'LMS_MANAGER')
+  @Get('manager/dashboard')
+  @ApiOperation({ summary: 'Get LMS Manager dashboard statistics from real database records' })
+  getManagerDashboard() {
+    return this.lmsService.getManagerDashboard();
+  }
+
+  @Roles('FOUNDER_SUPER_ADMIN', 'ADMIN', 'LMS_MANAGER')
+  @Get('manager/progress')
+  @ApiOperation({ summary: 'Get centralized course, batch, and student progress monitoring' })
+  getManagerProgress() {
+    return this.lmsService.getManagerProgress();
+  }
+
+  @Roles('STUDENT')
+  @Get('student/courses-progress')
+  @ApiOperation({ summary: 'Get enrolled courses progress and Continue Learning target for student' })
+  getStudentCoursesProgress(@CurrentUser() actor: AuthenticatedUser) {
+    return this.lmsService.getStudentCoursesProgress(actor);
   }
 }
